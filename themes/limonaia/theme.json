@@ -1,0 +1,98 @@
+{
+ "table_far": 0.465,
+ "order": 2,
+ "id": "limonaia",
+ "name": "The Lemon Garden",
+ "fonts": {
+  "display": "DMSerifDisplay-Regular.ttf",
+  "body": "Mukta-SemiBold.ttf"
+ },
+ "palette": {
+  "paper": "#fff9ea",
+  "red": "#ad2822",
+  "black": "#142f55",
+  "acc": "#ffd46a",
+  "fg": "#fff9ea",
+  "panel": "#102c4afa",
+  "edge": "#fff9ea",
+  "glow": "#ffcd67",
+  "gold": "#245aa4"
+ },
+ "backdrop": {
+  "image": "limonaia_table.jpg",
+  "brightness": 1.0,
+  "saturation": 1.0,
+  "vignette": 0.3,
+  "max_width": 3840,
+  "glow_amt": 0.04,
+  "zoom": 1.15,
+  "pan": 0
+ },
+ "back": "limonaia_back.jpg",
+ "courts": {
+  "J": "limonaia_jack.jpg",
+  "Q": "limonaia_queen.jpg",
+  "K": "limonaia_king.jpg"
+ },
+ "portraits": [
+  "limonaia_p0.jpg",
+  "limonaia_p1.jpg",
+  "limonaia_p2.jpg"
+ ],
+ "seat_names": {
+  "1": "Rocco",
+  "2": "Fig",
+  "3": "Pip"
+ },
+ "seat_portrait": {
+  "1": 2,
+  "2": 1,
+  "3": 0
+ },
+ "camera": {
+  "vfov": 40.0,
+  "pitch": 45.0,
+  "pos": [
+   0.0,
+   5.7,
+   4.6
+  ],
+  "design_aspect": 1.793
+ },
+ "lamps": [],
+ "ambient": "leaf_shade",
+ "reveal": "citrus",
+ "crops": {
+  "J": [
+   224,
+   96,
+   616,
+   1334
+  ],
+  "Q": [
+   153,
+   26,
+   663,
+   1437
+  ],
+  "K": [
+   180,
+   21,
+   704,
+   1525
+  ]
+ },
+ "back_max_width": 1024,
+ "thumb": "thumb.jpg",
+ "court_blend": "mul",
+ "ace": "wreath",
+ "high_mark": "leaf",
+ "gilt": false,
+ "sides": {
+  "us": "#ffd46a",
+  "them": "#91e7d4"
+ },
+ "deal_bow": 22,
+ "deal_lift": 24,
+ "patch_height": 620
+}

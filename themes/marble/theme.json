@@ -1,0 +1,75 @@
+{
+ "table_far": 0.42,
+ "order": 1,
+ "id": "marble",
+ "name": "Moonlit Marble",
+ "fonts": {
+  "display": "RozhaOne-Regular.ttf",
+  "body": "Mukta-SemiBold.ttf"
+ },
+ "palette": {
+  "paper": "#fbf5e6",
+  "red": "#b3202c",
+  "black": "#1b2458",
+  "acc": "#e6bf62",
+  "fg": "#fdf4dc",
+  "panel": "#141a45ee",
+  "edge": "#d9b45a",
+  "glow": "#ffd98a",
+  "gold": "#d9b45a"
+ },
+ "backdrop": {
+  "image": "marble_table.jpg",
+  "brightness": 1.04,
+  "saturation": 1.0,
+  "vignette": 0.5,
+  "max_width": 3840,
+  "glow_amt": 0.05,
+  "zoom": 1.04,
+  "pan": 0
+ },
+ "back": "marble_back.jpg",
+ "courts": {
+  "J": "marble_jack.jpg",
+  "Q": "marble_queen.jpg",
+  "K": "marble_king.jpg"
+ },
+ "portraits": [
+  "marble_p0.jpg",
+  "marble_p1.jpg",
+  "marble_p2.jpg"
+ ],
+ "seat_names": {
+  "1": "Jasmine",
+  "2": "Sun",
+  "3": "Moon"
+ },
+ "seat_portrait": {
+  "1": 2,
+  "2": 1,
+  "3": 0
+ },
+ "camera": {
+  "vfov": 40.0,
+  "pitch": 45.0,
+  "pos": [
+   0.0,
+   5.7,
+   4.6
+  ],
+  "design_aspect": 1.793
+ },
+ "lamps": [],
+ "ambient": "fireflies",
+ "reveal": "inlay",
+ "crops": {},
+ "back_max_width": 1024,
+ "thumb": "thumb.jpg",
+ "court_blend": "mul",
+ "sides": {
+  "us": "#ffe19b",
+  "them": "#a5d6ff"
+ },
+ "deal_bow": 32,
+ "deal_lift": 28
+}

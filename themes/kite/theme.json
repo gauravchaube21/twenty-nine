@@ -1,0 +1,77 @@
+{
+ "table_far": 0.61,
+ "order": 4,
+ "id": "kite",
+ "name": "Kite Hill",
+ "fonts": {
+  "display": "LilitaOne-Regular.ttf",
+  "body": "Mukta-SemiBold.ttf"
+ },
+ "palette": {
+  "paper": "#fffdf3",
+  "red": "#bd2430",
+  "black": "#102959",
+  "acc": "#ffe567",
+  "fg": "#fffdf3",
+  "panel": "#102959f5",
+  "edge": "#fffdf3",
+  "glow": "#fff7c3",
+  "gold": "#3364be"
+ },
+ "backdrop": {
+  "image": "kite_table.jpg",
+  "brightness": 1.0,
+  "saturation": 1.0,
+  "vignette": 0.22,
+  "max_width": 3840,
+  "glow_amt": 0.0,
+  "zoom": 1.25,
+  "pan": 80
+ },
+ "back": "kite_back.jpg",
+ "courts": {
+  "J": "kite_jack.jpg",
+  "Q": "kite_queen.jpg",
+  "K": "kite_king.jpg"
+ },
+ "portraits": [
+  "kite_p0.jpg",
+  "kite_p1.jpg",
+  "kite_p2.jpg"
+ ],
+ "seat_names": {
+  "1": "Zip",
+  "2": "Whirl",
+  "3": "Puff"
+ },
+ "seat_portrait": {
+  "1": 2,
+  "2": 1,
+  "3": 0
+ },
+ "camera": {
+  "vfov": 40.0,
+  "pitch": 32.0,
+  "pos": [
+   0.0,
+   5.0,
+   6.0
+  ],
+  "design_aspect": 1.793
+ },
+ "lamps": [],
+ "ambient": "kite",
+ "reveal": "sail",
+ "crops": {},
+ "back_max_width": 1024,
+ "thumb": "thumb.jpg",
+ "court_blend": "mul",
+ "ace": "diamond",
+ "high_mark": "fold",
+ "sides": {
+  "us": "#ffe567",
+  "them": "#bae8ff"
+ },
+ "deal_bow": 26,
+ "deal_lift": 35
+}

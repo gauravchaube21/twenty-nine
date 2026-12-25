@@ -1,0 +1,4 @@
+/node_modules/
+/.wrangler/
+/address.txt
+/.dev.vars

@@ -1,0 +1,11 @@
+.godot/
+build/
+*.apk
+*.keystore
+*.key
+.env
+.dev.vars
+node_modules/
+.wrangler/
+relay/address.txt
+net/relay_address.gd

@@ -1,0 +1,89 @@
+{
+ "table_far": 0.5,
+ "order": 0,
+ "id": "veranda",
+ "name": "Monsoon Veranda",
+ "fonts": {
+  "display": "YatraOne-Regular.ttf",
+  "body": "Mukta-SemiBold.ttf"
+ },
+ "palette": {
+  "paper": "#f6ecd6",
+  "red": "#a62a1c",
+  "black": "#1d2a26",
+  "acc": "#e0ac4c",
+  "fg": "#fbf0d8",
+  "panel": "#0d2b2aee",
+  "edge": "#e8d9b4",
+  "glow": "#b8651f",
+  "gold": "#d9a441"
+ },
+ "backdrop": {
+  "image": "veranda_table.jpg",
+  "brightness": 1.75,
+  "saturation": 1.05,
+  "vignette": 0.55,
+  "max_width": 3840,
+  "glow_amt": 0.4,
+  "zoom": 1.15,
+  "pan": 0
+ },
+ "back": "veranda_back.jpg",
+ "busts": [
+  "K"
+ ],
+ "courts": {
+  "J": "veranda_jack.jpg",
+  "Q": "veranda_queen.jpg",
+  "K": "veranda_king.jpg"
+ },
+ "portraits": [
+  "veranda_p0.jpg",
+  "veranda_p1.jpg",
+  "veranda_p2.jpg"
+ ],
+ "seat_names": {
+  "1": "Kingfisher",
+  "2": "Otter",
+  "3": "Tusker"
+ },
+ "seat_portrait": {
+  "1": 2,
+  "2": 1,
+  "3": 0
+ },
+ "camera": {
+  "vfov": 40.0,
+  "pitch": 45.0,
+  "pos": [
+   0.0,
+   5.7,
+   4.6
+  ],
+  "design_aspect": 1.793
+ },
+ "lamps": [
+  [
+   0.92,
+   0.222,
+   1.0
+  ],
+  [
+   0.766,
+   0.23,
+   0.45
+  ]
+ ],
+ "ambient": "rain",
+ "reveal": "lamp_lotus",
+ "crops": {},
+ "back_max_width": 1024,
+ "thumb": "thumb.jpg",
+ "court_blend": "mul",
+ "sides": {
+  "us": "#ffda88",
+  "them": "#89e1da"
+ },
+ "deal_bow": 19,
+ "deal_lift": 22
+}

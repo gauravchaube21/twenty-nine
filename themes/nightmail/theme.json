@@ -1,0 +1,80 @@
+{
+ "table_far": 0.36,
+ "order": 3,
+ "id": "nightmail",
+ "name": "Night Mail",
+ "fonts": {
+  "display": "Shrikhand-Regular.ttf",
+  "body": "Mukta-SemiBold.ttf"
+ },
+ "palette": {
+  "paper": "#fff3d6",
+  "red": "#e0246c",
+  "black": "#17224f",
+  "acc": "#ffb21e",
+  "fg": "#fff6dd",
+  "panel": "#17224fee",
+  "edge": "#fff3d6",
+  "glow": "#ffb04a",
+  "gold": "#e8a21c"
+ },
+ "backdrop": {
+  "image": "nightmail_table.jpg",
+  "brightness": 1.15,
+  "saturation": 1.1,
+  "vignette": 0.5,
+  "max_width": 3840,
+  "glow_amt": 0.12,
+  "zoom": 1.0,
+  "pan": 0
+ },
+ "back": "nightmail_back.jpg",
+ "busts": [
+  "J",
+  "Q",
+  "K"
+ ],
+ "courts": {
+  "J": "nightmail_jack.jpg",
+  "Q": "nightmail_queen.jpg",
+  "K": "nightmail_king.jpg"
+ },
+ "portraits": [
+  "nightmail_p0.jpg",
+  "nightmail_p1.jpg",
+  "nightmail_p2.jpg"
+ ],
+ "seat_names": {
+  "1": "Aviator",
+  "2": "Novelist",
+  "3": "Conductor"
+ },
+ "seat_portrait": {
+  "1": 2,
+  "2": 1,
+  "3": 0
+ },
+ "camera": {
+  "vfov": 40.0,
+  "pitch": 45.0,
+  "pos": [
+   0.0,
+   5.7,
+   4.6
+  ],
+  "design_aspect": 1.793
+ },
+ "lamps": [],
+ "ambient": "passing_lights",
+ "reveal": "headlamp",
+ "crops": {},
+ "back_max_width": 1024,
+ "thumb": "thumb.jpg",
+ "court_blend": "mul",
+ "sides": {
+  "us": "#ffcb72",
+  "them": "#9adfff"
+ },
+ "deal_bow": 6,
+ "deal_lift": 16
+}

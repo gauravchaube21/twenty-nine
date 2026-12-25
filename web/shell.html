@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, height=device-height, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#071315">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Twenty-Nine</title>
+<style>
+:root { --bg:#071315; --panel:#0d2b2a; --acc:#e0ac4c; --fg:#fbf0d8; }
+html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); overflow:hidden;
+  font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif; -webkit-user-select:none; user-select:none; touch-action:none; }
+#canvas { display:block; width:100%; height:100%; outline:none; }
+#loader { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:22px;
+  background:radial-gradient(ellipse at 50% 40%, #12383a 0%, var(--bg) 70%); transition:opacity .5s; z-index:5; }
+#loader.done { opacity:0; pointer-events:none; }
+#loader h1 { margin:0; font-size:clamp(34px, 9vmin, 84px); letter-spacing:.04em; color:var(--acc); font-weight:700; }
+#loader p { margin:0; font-size:clamp(15px, 3vmin, 24px); opacity:.85; min-height:1.4em; text-align:center; padding:0 24px; }
+#bar { width:min(70vw, 460px); height:10px; border:2px solid var(--acc); border-radius:8px; overflow:hidden; }
+#bar i { display:block; height:100%; width:0%; background:var(--acc); transition:width .15s; }
+#cards { display:flex; gap:10px; margin-bottom:4px; }
+#cards b { width:34px; height:50px; border-radius:6px; border:2px solid var(--acc); background:var(--panel); animation:flip 1.6s infinite ease-in-out; }
+#cards b:nth-child(2) { animation-delay:.2s } #cards b:nth-child(3) { animation-delay:.4s }
+@keyframes flip { 0%,100% { transform:translateY(0) rotate(-6deg) } 50% { transform:translateY(-12px) rotate(6deg) } }
+#fs { position:fixed; top:max(10px, env(safe-area-inset-top)); left:68%; z-index:4; width:44px; height:44px;
+  border-radius:12px; border:2px solid var(--acc); background:rgba(13,43,42,.78); color:var(--acc); font-size:22px; line-height:1; cursor:pointer; opacity:.7; display:none; }
+#fs:hover, #fs:focus { opacity:1 }
+#rotate { position:fixed; inset:0; z-index:8; display:none; flex-direction:column; align-items:center; justify-content:center; gap:18px;
+  background:rgba(7,19,21,.96); text-align:center; font-size:clamp(18px, 5vw, 28px); padding:24px; }
+#rotate .ph { width:54px; height:90px; border:4px solid var(--acc); border-radius:10px; animation:turn 2.4s infinite ease-in-out; }
+@keyframes turn { 0%,25% { transform:rotate(0) } 60%,100% { transform:rotate(-90deg) } }
+@media (orientation: portrait) and (max-width: 820px) { #rotate { display:flex; } }
+#err { display:none; max-width:560px; text-align:center; padding:0 22px; line-height:1.45; }
+#err button { margin-top:14px; font-size:20px; padding:12px 26px; border-radius:14px; border:2px solid var(--acc); background:var(--panel); color:var(--fg); cursor:pointer; }
+</style>
+$GODOT_HEAD_INCLUDE
+</head>
+<body>
+<canvas id="canvas">Your browser does not support the HTML5 canvas.</canvas>
+<button id="fs" title="Full screen" aria-label="Full screen">&#x26F6;</button>
+<div id="rotate"><div class="ph"></div><div>Turn your phone sideways to play.</div></div>
+<div id="loader">
+  <div id="cards"><b></b><b></b><b></b></div>
+  <h1>Twenty-Nine</h1>
+  <div id="bar"><i></i></div>
+  <p id="msg">Loading…</p>
+  <div id="err"></div>
+</div>
+<script src="$GODOT_URL"></script>
+<script>
+const GODOT_CONFIG = $GODOT_CONFIG;
+const engine = new Engine(GODOT_CONFIG);
+const loader = document.getElementById('loader');
+const bar = document.querySelector('#bar i');
+const msg = document.getElementById('msg');
+const err = document.getElementById('err');
+
+function fail(text) {
+  document.getElementById('bar').style.display = 'none';
+  document.getElementById('cards').style.display = 'none';
+  msg.style.display = 'none';
+  err.style.display = 'block';
+  err.innerHTML = text + '<br><button onclick="location.reload()">Try again</button>';
+}
+
+// full-screen button (not on iPhone, which has no element full screen)
+const fs = document.getElementById('fs');
+const root = document.documentElement;
+if (root.requestFullscreen || root.webkitRequestFullscreen) {
+  fs.style.display = 'block';
+  fs.onclick = () => {
+    if (document.fullscreenElement || document.webkitFullscreenElement) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); }
+    else {
+      (root.requestFullscreen || root.webkitRequestFullscreen).call(root).then?.(() => {
+        if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {});
+      });
+    }
+  };
+  document.addEventListener('fullscreenchange', () => { fs.style.opacity = document.fullscreenElement ? '.35' : '.7'; });
+}
+
+const missing = Engine.getMissingFeatures({ threads: false });
+if (missing.length > 0) {
+  fail('This browser cannot run the game:<br>' + missing.join('<br>'));
+} else {
+  engine.startGame({
+    onProgress: (current, total) => {
+      if (total > 0) { bar.style.width = Math.round(100 * current / total) + '%'; msg.textContent = 'Loading… ' + Math.round(current / 1048576 * 10) / 10 + ' of ' + Math.round(total / 1048576 * 10) / 10 + ' MB'; }
+      else { bar.style.width = '60%'; }
+    },
+  }).then(() => {
+    bar.style.width = '100%';
+    setTimeout(() => { loader.classList.add('done'); }, 400);
+  }, (e) => { fail('The game could not start.<br>' + (e && e.message ? e.message : e)); });
+}
+// the game can hide the loader earlier or ask for the page to be reloaded
+window.addEventListener('contextmenu', (e) => e.preventDefault());
+</script>
+</body>
+</html>
