@@ -1129,7 +1129,6 @@ func _relay_full(room: String) -> void:
 	for i in range(3):
 		var socket := WebSocketPeer.new()
 		socket.supported_protocols = PackedStringArray([Relay.SUBPROTOCOL])
-		socket.handshake_headers = PackedStringArray(["Authorization: Bearer " + Net.relay_key()])
 		_check(socket.connect_to_url(Net.relay_address() + "/v1/join/" + room) == OK,
 			"extra socket could not start")
 		extras.append(socket)

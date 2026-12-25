@@ -6,7 +6,7 @@ const SPEEDS := ["Calm", "Normal", "Fast"]
 const DURATIONS := [1.35, 1.0, 0.6]
 const DEFAULTS := {
 	"music": 0.6, "effects": 1.0, "speed": 1, "large_indices": false,
-	"left_buttons": false, "reduced_motion": false, "theme": "", "level": 1, "names": {}, "player_name": "",
+	"left_buttons": false, "reduced_motion": false, "theme": "", "level": 1, "names": {}, "player_name": "", "table_key": "",
 }
 
 var values: Dictionary = DEFAULTS.duplicate()

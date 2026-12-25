@@ -279,7 +279,8 @@ func _open_socket() -> void:
 		return
 	_socket = WebSocketPeer.new()
 	_socket.supported_protocols = PackedStringArray([SUBPROTOCOL])
-	_socket.handshake_headers = PackedStringArray(["Authorization: Bearer " + Net.relay_key()])
+	if _creating:
+		_socket.handshake_headers = PackedStringArray(["Authorization: Bearer " + Net.relay_key()])
 	_socket.inbound_buffer_size = Wire.MAX_QUEUE
 	_socket.outbound_buffer_size = Wire.MAX_QUEUE
 	_socket.max_queued_packets = MAX_PENDING

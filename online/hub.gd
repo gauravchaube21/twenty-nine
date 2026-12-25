@@ -6,6 +6,7 @@ extends Node
 signal table_ready(table, seat: int)     # the match began: open the table
 signal closed                            # back to the title
 
+const Net = preload("res://net/net.gd")
 const Play = preload("res://online/play.gd")
 const Wire = preload("res://net/protocol.gd")
 const Style = preload("res://ui/screens/style.gd")
@@ -35,6 +36,7 @@ func setup(shell_: Node) -> void:
 	play = Play.new()
 	add_child(play)
 	play.my_name = _saved_name()
+	Net.table_key = Reach.parse_key(String(shell.settings.values.get("table_key", "")))
 	play.changed.connect(_changed)
 	play.started.connect(_started)
 	play.ended.connect(_ended)
@@ -56,6 +58,8 @@ func title() -> String:
 	match page:
 		"name":
 			return "Your name"
+		"key":
+			return "Table key"
 		"join":
 			return "Join a table"
 		"lobby":
@@ -81,6 +85,8 @@ func back() -> void:
 				_close()
 			else:
 				_go("choice")
+		"key":
+			_go("choice")
 		"choice":
 			_close()
 		"join":
@@ -244,6 +250,8 @@ func build(body: VBoxContainer) -> void:
 	match page:
 		"name":
 			_build_name(body)
+		"key":
+			_build_key(body)
 		"choice":
 			_build_choice(body)
 		"join":
@@ -289,6 +297,50 @@ func _build_name(body: VBoxContainer) -> void:
 	var frame: PanelContainer = style.block(box)
 	frame.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	body.add_child(frame)
+
+
+## The key that opens tables over the internet. It is entered once, stays on this phone and is never shown again. Joining needs no key.
+func _build_key(body: VBoxContainer) -> void:
+	var style: Style = shell.style
+	var skin: GameTheme = shell.skin
+	var box := style.column(14)
+	box.custom_minimum_size.x = 1200
+	var how := style.label("To open a table over the internet you need the key of the relay's owner: 24 letters and numbers. You enter it once. To join a friend's table you need no key, only the code.", 34)
+	how.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(how)
+	var edit := _line_edit("", 46, 60)
+	edit.placeholder_text = "ABCD EFGH JKLM NPQR STUV WXYZ"
+	edit.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(edit)
+	var state := style.label("A key is saved on this phone. Enter a new one to replace it." if Net.table_key != "" else "", 34)
+	state.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(state)
+	var tools := style.row(12)
+	box.add_child(tools)
+	var paste_b: Button = shell.add_button(tools, "Paste", func(): edit.text = DisplayServer.clipboard_get().strip_edges().left(60))
+	paste_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if Net.table_key != "":
+		var forget: Button = shell.add_button(tools, "Remove key", func(): _store_key(""))
+		forget.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var save: Button = shell.add_button(tools, "Save", func():
+		var k := Reach.parse_key(edit.text)
+		if k == "":
+			state.text = "That key does not look right. It has 24 letters and numbers, without 0, O, 1 and I."
+			state.add_theme_color_override("font_color", skin.col("acc"))
+			return
+		_store_key(k), true)
+	save.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	edit.text_submitted.connect(func(_t): save.pressed.emit())
+	var frame: PanelContainer = style.block(box)
+	frame.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	body.add_child(frame)
+
+
+func _store_key(k: String) -> void:
+	Net.table_key = k
+	shell.settings.values["table_key"] = k
+	shell.persist_settings()
+	_go("choice", "The table key is saved. You can now open a table over the internet." if k != "" else "The table key is removed from this phone.")
 
 
 func _line_edit(text: String, size: int, limit: int) -> LineEdit:
@@ -369,12 +421,18 @@ func _build_choice(body: VBoxContainer) -> void:
 	body.add_child(bottom)
 	var who: Button = shell.add_button(bottom, "Your name: %s" % play.my_name, func(): _go("name"))
 	who.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if internet:
+		var key_b: Button = shell.add_button(bottom, "Table key", func(): _go("key"))
+		key_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if not Play.saved_return().is_empty():
 		var back_btn: Button = shell.add_button(bottom, "Back to your table", _return)
 		back_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 
 func _open_internet() -> void:
+	if Net.relay_key() == "" and Reach.can_connect():
+		_go("key")
+		return
 	var level := clampi(int(shell.settings.values.get("level", 1)), 0, 3)
 	var err := play.open_internet(level, 45)
 	if err != "":

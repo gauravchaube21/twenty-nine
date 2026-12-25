@@ -290,7 +290,12 @@ func draw_screen() -> void:
 		var back_text: String = online.back_label() if page == "online" and is_instance_valid(online) else ("Stay" if page == "leave" else ("Resume" if page == "pause" and is_instance_valid(session) and session.online else "Back"))
 		header.add_child(style.button(back_text, go_back))
 		frame.add_child(header)
+		# The same page drawn again keeps its place (a lobby redraws when somebody joins); a new page or a new message starts at the top.
+		var place := page + ((":" + str(online.page) + ":" + str(online.message)) if page == "online" and is_instance_valid(online) else "")
+		scroll_to = scroller.scroll_vertical if place == scroll_place and is_instance_valid(scroller) else 0
+		scroll_place = place
 		var scroll := ScrollContainer.new()
+		scroller = scroll
 		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 		scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 		scroll.follow_focus = true
@@ -314,9 +319,17 @@ func draw_screen() -> void:
 	frame.add_child(error_label)
 	focus_screen.call_deferred()
 
+var scroller: ScrollContainer
+var scroll_place := ""
+var scroll_to := 0
+
 func focus_screen() -> void:
 	if is_instance_valid(first_focus) and first_focus.is_inside_tree():
 		first_focus.grab_focus()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if is_instance_valid(scroller):      # taking the focus may have scrolled the page
+		scroller.scroll_vertical = scroll_to
 
 func add_button(parent: Control, name: String, action: Callable, primary := false) -> Button:
 	var button := style.button(name, action, primary)

@@ -3,6 +3,7 @@ extends Node
 ## session alive, hands the table over when the owner leaves and brings a lost connection back. Nothing here leaves the local network:
 ## the transports in net/ accept private addresses only.
 
+const CONFIRM_MS := 9000              # how long the relay may take to open a table
 const Net = preload("res://net/net.gd")
 const Wire = preload("res://net/protocol.gd")
 const Host = preload("res://net/session_host.gd")
@@ -55,6 +56,7 @@ var _last_notice_at := 0
 var _was_joined := false
 var _lost_internet := false
 var _opening := {}                   # the table being opened over the internet (key made on a worker thread): {relay, err, task}
+var _confirm := {}                   # the table has its key and waits for the relay to open the room: {relay, until}
 var _stale_tasks: Array = []         # key tasks of tables that were given up before they were ready: reaped when done
 
 
@@ -178,6 +180,20 @@ func _finish_open_internet() -> void:
 		shutdown(false)
 		ended.emit("Could not open a table over the internet.")
 		return
+	_confirm = {"relay": relay, "until": Time.get_ticks_msec() + CONFIRM_MS}
+
+
+## The code is worth nothing until the relay has really opened the room (it refuses a wrong table key, and it may be out of reach): the lobby
+## appears only then.
+func _confirm_internet(now: int) -> void:
+	var relay: RefCounted = _confirm.relay
+	relay.call("poll", now)
+	if not relay.call("online"):
+		if now >= int(_confirm.until):
+			shutdown(false)
+			ended.emit(Reach.explain("", false, false))
+		return
+	_confirm = {}
 	host = Host.new(relay)
 	guest = _new_guest()
 	var link: Object = host.owner_link()
@@ -330,6 +346,8 @@ func _process(_dt: float) -> void:
 		_scanner.poll(now)
 	if not _opening.is_empty() and WorkerThreadPool.is_task_completed(int(_opening.task)):
 		_finish_open_internet()
+	if not _confirm.is_empty():
+		_confirm_internet(now)
 	for tid: int in _stale_tasks.duplicate():
 		if WorkerThreadPool.is_task_completed(tid):
 			WorkerThreadPool.wait_for_task_completion(tid)
@@ -582,6 +600,9 @@ func shutdown(clear_resume := true) -> void:
 	if not _opening.is_empty():
 		_stale_tasks.append(int(_opening.task))
 		_opening = {}
+	if not _confirm.is_empty():
+		_confirm.relay.call("close")
+		_confirm = {}
 	if table != null:
 		table.detach()
 		table = null

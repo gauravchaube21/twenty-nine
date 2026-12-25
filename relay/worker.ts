@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 
-interface Env { ROOMS: DurableObjectNamespace<Table>; APP_KEY?: string }
+interface Env { ROOMS: DurableObjectNamespace<Table>; TABLE_KEY?: string }
 interface Room { born: number; last: number; next: number }
 interface Peer { id: number; opened: number; last: number; window: number; count: number }
 const PROTOCOL = "twentynine-relay-v1";
@@ -17,23 +17,23 @@ const MAX_RATE = 160;
 
 const missing = () => new Response(null, { status: 404 });
 
-// Only the owner's app holds the key. Without a configured key the relay refuses everybody.
+// Opening a table needs the owner's key, joining one needs only its room. Without a configured key nobody can open a table.
 async function allowed(request: Request, env: Env): Promise<boolean> {
-  if (!env.APP_KEY || env.APP_KEY.length < 64) return false;
+  if (!env.TABLE_KEY || env.TABLE_KEY.length < 24) return false;
   const text = new TextEncoder();
-  const [given, wanted] = await Promise.all([request.headers.get("Authorization") ?? "", "Bearer " + env.APP_KEY]
+  const [given, wanted] = await Promise.all([request.headers.get("Authorization") ?? "", "Bearer " + env.TABLE_KEY]
     .map(value => crypto.subtle.digest("SHA-256", text.encode(value))));
   return crypto.subtle.timingSafeEqual(given, wanted);
 }
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    if (!await allowed(request, env)) return missing();
     const url = new URL(request.url);
     const match = /^\/v1\/(create|join)\/([a-f0-9]{32})$/.exec(url.pathname);
     if (!match || url.search || request.method !== "GET" ||
         request.headers.get("Upgrade")?.toLowerCase() !== "websocket" ||
         request.headers.get("Sec-WebSocket-Protocol") !== PROTOCOL) return missing();
+    if (match[1] === "create" && !await allowed(request, env)) return missing();
     // Only the operation is needed inside the object.
     return env.ROOMS.getByName(match[2]).fetch("http://room/" + match[1], {
       headers: { Upgrade: "websocket" }

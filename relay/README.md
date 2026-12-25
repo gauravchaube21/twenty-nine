@@ -9,7 +9,7 @@ With Node.js 24 and npm, run the following in `relay/`. Wrangler binds only to l
 ```sh
 npm ci
 npm run check
-echo "APP_KEY=$(openssl rand -hex 32)" > .dev.vars
+echo "TABLE_KEY=$(openssl rand -hex 16)" > .dev.vars
 npx wrangler dev --local --ip 127.0.0.1 --port 8789
 ```
 
@@ -23,7 +23,7 @@ godot --headless --path . --script tools/net_sim.gd -- --relay ws://127.0.0.1:87
 
 Use the owner's Cloudflare Workers Free account with a `workers.dev` subdomain. In `relay/`, run `npx wrangler login` once, then `./deploy.sh`. The script checks the login, deploys with the pinned Wrangler release and prints the TLS address. It saves the address in `relay/address.txt` and copies it into an Android export resource at `net/relay_address.gd`. Rebuild the Android app to include the address.
 
-The script also creates the access key `~/.config/twentynine/relay.key` and stores it at Cloudflare as the secret `APP_KEY`. Only apps built with this key can use the relay. If the key gets out, delete that file, run `./deploy.sh` again and rebuild the app: older apps can then no longer play over the internet. Run `npx wrangler logout` when you are done.
+The script also creates the table key `~/.config/twentynine/table.key`, stores it at Cloudflare as the secret `TABLE_KEY` and prints it. Enter it once in the app: Play with friends, Table key. Only phones with this key can open tables over the internet; joining needs only the code of a table. If the key gets out, delete that file, run `./deploy.sh` again and enter the new key. Run `npx wrangler logout` when you are done.
 
 ## Removal
 

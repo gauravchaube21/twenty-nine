@@ -12,6 +12,7 @@ const STANDIN := "wss://stand-in.invalid"        # a name that can never resolve
 const RELAY_PATH := "res://net/transport_relay.gd"
 const CODE_LENGTH := 16
 const NEARBY_LENGTH := 10
+const KEY_LENGTH := 24                            # the key that opens a table at the relay (joining needs none)
 
 static var preview_standin := false               # set by the scripted screens check
 static var force_offline := false                 # debug: pretend the phone has no network at all (screens check)
@@ -117,6 +118,12 @@ static func parse(text: String) -> Dictionary:
 	return {"kind": "", "code": ""}
 
 
+## The table key in what the player typed or pasted: 24 characters from the alphabet, "" when it is not one.
+static func parse_key(text: String) -> String:
+	var k := plain(text)
+	return k if k.length() == KEY_LENGTH and _valid_chars(k) else ""
+
+
 # --- the phone's connection and the messages ---------------------------------------------------------------------
 
 ## Does this phone have any network at all (Wi-Fi or mobile data)? Cellular interfaces are not listed by Net.local_networks(), which is
@@ -164,7 +171,7 @@ static func explain(reason: String, relay_seen := false, joining := true) -> Str
 		if joining and relay_seen:
 			return "No table with this code, or the table has closed. Check the code and ask for a new one if needed."
 		return "The relay is not reachable right now. Check the code and try again in a moment." if joining \
-			else "The relay is not reachable right now, so a table cannot be opened. Try again in a moment, or play nearby."
+			else "No table could be opened: the relay is not reachable, or it does not accept your table key. Check the key and try again."
 	if low.contains("seat") and low.contains("reserved"):
 		return "That seat is taken."
 	return reason

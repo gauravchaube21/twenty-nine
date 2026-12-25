@@ -130,12 +130,20 @@ static func relay_address() -> String:
 	var override := args.find("--relay")
 	if OS.is_debug_build() and override >= 0:
 		pattern.compile("^ws://127\\.0\\.0\\.1:([1-9][0-9]{0,4})$")
-		var match_url := pattern.search(args[override + 1]) if override + 1 < args.size() else null
+		var wanted: String = args[override + 1] if override + 1 < args.size() else ""
+		if wanted == "bundled":      # test runs against the owner's real relay
+			return _bundled_address()
+		var match_url := pattern.search(wanted)
 		if match_url != null and int(match_url.get_string(1)) <= 65535:
 			return match_url.get_string()
 		return ""
 	if OS.get_name() != "Android":
 		return ""
+	return _bundled_address()
+
+
+static func _bundled_address() -> String:
+	var pattern := RegEx.new()
 	var address := ""
 	if FileAccess.file_exists("res://relay/address.txt"):
 		address = FileAccess.get_file_as_string("res://relay/address.txt").strip_edges()
@@ -146,13 +154,15 @@ static func relay_address() -> String:
 	return address if not address.is_empty() and pattern.search(address) != null else ""
 
 
-## The key that the relay asks for. In the Android app it comes with the address; test runs pass --relay-key.
+## The key that opens a table at the relay. The player enters it once; it is never part of the app. Joining does not need it.
+static var table_key := ""
+
+
 static func relay_key() -> String:
 	var args := OS.get_cmdline_user_args()
-	if OS.is_debug_build() and args.has("--relay"):
-		var at := args.find("--relay-key")
-		return args[at + 1] if at >= 0 and at + 1 < args.size() else ""
-	if ResourceLoader.exists("res://net/relay_address.gd"):
-		var bundled: Script = load("res://net/relay_address.gd")
-		return bundled.get_script_constant_map().get("KEY", "")
-	return ""
+	var at := args.find("--relay-key")
+	if OS.is_debug_build() and at >= 0 and at + 1 < args.size():
+		return args[at + 1]
+	if OS.is_debug_build() and OS.has_environment("TWENTYNINE_TABLE_KEY"):
+		return OS.get_environment("TWENTYNINE_TABLE_KEY")
+	return table_key

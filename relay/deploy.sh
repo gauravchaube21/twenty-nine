@@ -19,15 +19,16 @@ if [[ ! $output =~ https://twentynine-relay\.[a-z0-9-]+\.workers\.dev ]]; then
   echo 'Wrangler did not print a workers.dev address for twentynine-relay.' >&2
   exit 1
 fi
-# The access key: made once, kept outside Git, stored at Cloudflare as a secret. Delete the file and deploy again to lock out all older apps.
-key_file="$HOME/.config/twentynine/relay.key"
+# The table key: made once, kept outside Git, stored at Cloudflare as a secret. It is needed to open a table, never to join one, and is not in the app.
+key_file="$HOME/.config/twentynine/table.key"
 if [[ ! -s $key_file ]]; then
   mkdir -p "$(dirname "$key_file")"
-  (umask 077; openssl rand -hex 32 | tr -d '\n' > "$key_file")
+  (umask 077; set +o pipefail; LC_ALL=C tr -dc 'A-HJ-NP-Z2-9' < /dev/urandom | head -c 24 > "$key_file")
 fi
-"${wrangler[@]}" secret put APP_KEY < "$key_file" >/dev/null
+"${wrangler[@]}" secret put TABLE_KEY < "$key_file" >/dev/null
 address="wss://${BASH_REMATCH[0]#https://}"
 printf '%s\n' "$address" > address.txt
-# Godot's Android preset exports resources. Bundle the address and the key as a script resource (ignored by Git).
-(umask 077; printf 'extends RefCounted\nconst ADDRESS := "%s"\nconst KEY := "%s"\n' "$address" "$(<"$key_file")" > ../net/relay_address.gd)
+# Godot's Android preset exports resources. Bundle the address as a script resource. The key never goes into the app.
+printf 'extends RefCounted\nconst ADDRESS := "%s"\n' "$address" > ../net/relay_address.gd
 printf 'Relay address %s\n' "$address"
+printf '\nYour table key (enter it once in the app, keep it private):\n\n    %s\n\n' "$(sed 's/..../& /g' "$key_file")"
