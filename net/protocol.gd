@@ -1,7 +1,7 @@
 extends RefCounted
 
 const Game = preload("res://core/game.gd")
-const VERSION := 3
+const VERSION := 4
 const MAX_BYTES := 32 * 1024
 const MAX_QUEUE := 4 * MAX_BYTES
 const HANDSHAKE_MS := 5000
@@ -64,7 +64,14 @@ static func token(value: Variant) -> bool:
 
 
 static func rules(value: Variant) -> bool:
-	if not value is Dictionary or not fields(value, Game.default_rules().keys()):
+	if not value is Dictionary:
+		return false
+	var stake: Variant = value.get("single_points", Game.DEFAULT_SINGLE_POINTS)
+	if not (stake is int or stake is float) or (stake != Game.LEGACY_SINGLE_POINTS and stake != Game.DEFAULT_SINGLE_POINTS):   # JSON reads numbers back as floats
+		return false
+	value = value.duplicate()
+	value.erase("single_points")
+	if not fields(value, Game.default_rules().keys()):
 		return false
 	for key: String in value:
 		if not value[key] is bool:

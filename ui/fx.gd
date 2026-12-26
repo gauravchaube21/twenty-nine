@@ -5,6 +5,8 @@ extends Control
 
 var gt: GameTheme
 var items: Array = []   # {kind, pos, t, life, ...}
+var table_top := 0.0    # screen y of the far edge of the table: a decoration that is "masked to the free table" never shows above it
+var _mask: Control      # clips the flourish of the sixth table to the table
 
 func setup(t: GameTheme) -> void:
 	gt = t
@@ -12,7 +14,14 @@ func setup(t: GameTheme) -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 
 func reveal(pos: Vector2, suit: String, style: String, lamp: Vector2) -> void:
-	items.append({"kind": "reveal", "style": style, "pos": pos, "suit": suit, "t": 0.0, "life": 1.1, "lamp": lamp})
+	items.append({"kind": "reveal", "style": style, "pos": pos, "suit": suit, "t": 0.0, "life": 0.72 if style == "flourish" else 1.1, "lamp": lamp})
+
+## A skipped reveal leaves no decoration behind, in the same frame.
+func clear_reveals() -> void:
+	items = items.filter(func(it): return it["kind"] != "reveal")
+	queue_redraw()
+	if _mask != null:
+		_mask.queue_redraw()
 
 func burst(pos: Vector2, kind: String) -> void:
 	if kind.begins_with("points:"):
@@ -30,6 +39,25 @@ func _process(dt: float) -> void:
 		it["t"] += dt
 	items = items.filter(func(it): return it["t"] < it["life"])
 	queue_redraw()
+	if _mask != null:
+		_mask.position = Vector2(0, table_top)
+		_mask.size = Vector2(size.x, maxf(size.y - table_top, 0.0))
+		_mask.queue_redraw()
+
+func _ensure_mask() -> void:
+	if _mask != null and is_instance_valid(_mask):
+		return
+	_mask = Control.new()
+	_mask.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_mask.clip_contents = true
+	_mask.draw.connect(_draw_masked)
+	add_child(_mask)
+
+func _draw_masked() -> void:
+	var sc := size.y / 1080.0
+	for it in items:
+		if it["kind"] == "reveal" and it["style"] == "flourish":
+			_draw_flourish(it, clampf(it["t"] / it["life"], 0.0, 1.0), sc)
 
 func _col_for_suit(s: String) -> Color:
 	return gt.col("red") if (s == "h" or s == "d") else gt.col("black").lightened(0.15)
@@ -84,7 +112,45 @@ func _draw() -> void:
 				var r := (14.0 + 40.0 * u) * sc
 				draw_arc(it["pos"], r, 0, TAU, 40, Color(1, 0.9, 0.7, 0.22 * (1.0 - u)), 2.0 * sc, true)
 			"reveal":
-				_draw_reveal(it, u, sc)
+				if it["style"] == "flourish":
+					_ensure_mask()
+					_mask.position = Vector2(0, table_top)
+					_mask.size = Vector2(size.x, maxf(size.y - table_top, 0.0))
+					_mask.queue_redraw()
+				else:
+					_draw_reveal(it, u, sc)
+
+## The sixth table's flourish (design/theme_sixth.md): seven gold ribs open like a shell from a point 86 units below the card's
+## centre, each 212 long, (i - 3) x 21 degrees from vertical times s; six scallops bowed out by 14 join the tips and a pearl sits on
+## every tip. s = 3u^2 - 2u^3, opacity .74 sin(pi u). Drawn in the table mask (nothing above the far edge of the table).
+func _draw_flourish(it: Dictionary, u: float, sc: float) -> void:
+	var s := u * u * (3.0 - 2.0 * u)
+	var a := 0.74 * sin(PI * u)
+	if a <= 0.0:
+		return
+	var origin: Vector2 = (it["pos"] as Vector2) - Vector2(0, table_top) + Vector2(0, 86.0 * sc)
+	var gold := Color(gt.col("edge"), a)
+	var pearl := Color(gt.col("paper"), a)
+	var tips: Array = []
+	for i in range(7):
+		var ang := deg_to_rad((i - 3) * 21.0) * s
+		var tip := origin + Vector2(sin(ang), -cos(ang)) * 212.0 * sc
+		tips.append(tip)
+		_mask.draw_line(origin, tip, gold, 3.0 * sc, true)
+	for i in range(6):
+		var p0: Vector2 = tips[i]
+		var p1: Vector2 = tips[i + 1]
+		var mid := (p0 + p1) * 0.5
+		var out := (mid - origin).normalized()
+		var ctrl := mid + out * 28.0 * sc          # a quadratic bows half as far as its control point: 14 units at the middle
+		var pts := PackedVector2Array()
+		for k in range(13):
+			var q := k / 12.0
+			pts.append(p0.lerp(ctrl, q).lerp(ctrl.lerp(p1, q), q))
+		if p0.distance_to(p1) > 1.0:
+			_mask.draw_polyline(pts, gold, 3.0 * sc, true)
+	for t in tips:
+		_mask.draw_circle(t, 6.0 * sc, pearl)
 
 func _ring(c: Vector2, rx: float, ry: float, col: Color, w: float) -> void:
 	var pts := PackedVector2Array()

@@ -4,6 +4,8 @@ extends RefCounted
 const SUITS := ["s", "h", "d", "c"]
 const RANKS := ["7", "8", "Q", "K", "10", "A", "9", "J"]
 const PIPS := [0, 0, 0, 0, 1, 1, 2, 3]
+const DEFAULT_SINGLE_POINTS := 6
+const LEGACY_SINGLE_POINTS := 3
 const SAVE_FIELDS := [
 	"rules", "phase", "dealer", "actor", "score", "winner", "hands", "stock",
 	"passed", "bids", "bidder", "bid", "target", "mode", "trump_suit", "indicator",
@@ -11,7 +13,7 @@ const SAVE_FIELDS := [
 	"wins", "wins_after_reveal", "paired", "voids", "auction", "reveal_at",
 ]
 
-var rules: Dictionary = default_rules()
+var rules: Dictionary = _match_rules({}, DEFAULT_SINGLE_POINTS)
 var phase: String = "idle"
 var dealer: int = -1
 var actor: int = -1
@@ -45,11 +47,25 @@ var _rng := RandomNumberGenerator.new()
 
 
 static func default_rules() -> Dictionary:
+	# These switches also define the online lobby's boolean settings schema.
 	return {
 		"last_trick": false, "match_bid": true, "forced_dealer": false,
 		"double": true, "seventh": true, "joker": false, "reverse": false,
 		"single_hand": false, "under_half": false, "compulsory_ask": false,
 	}
+
+
+static func _match_rules(settings: Dictionary, single_default: int) -> Dictionary:
+	var result := default_rules()
+	for key: String in result:
+		if settings.has(key):
+			result[key] = bool(settings[key])
+	var points_setting: Variant = settings.get("single_points")
+	result["single_points"] = single_default
+	if points_setting is int or points_setting is float:
+		if points_setting == LEGACY_SINGLE_POINTS or points_setting == DEFAULT_SINGLE_POINTS:
+			result["single_points"] = int(points_setting)
+	return result
 
 
 static func deck() -> Array[String]:
@@ -91,10 +107,7 @@ static func trick_winner(plays: Array, trump: String, reverse: bool) -> int:
 
 
 func start_match(settings: Dictionary, rng_seed: int) -> Array[Dictionary]:
-	rules = default_rules()
-	for key: String in rules:
-		if settings.has(key):
-			rules[key] = bool(settings[key])
+	rules = _match_rules(settings, DEFAULT_SINGLE_POINTS)
 	_rng.seed = rng_seed
 	dealer = -1
 	score = [0, 0]
@@ -201,6 +214,10 @@ func act(seat: int, action: Dictionary) -> Array[Dictionary]:
 			break
 	if not allowed:
 		return events
+	# A legacy save can be suspended after a defender has already won a trick.
+	if _single_stopped():
+		_finish_hand(events)
+		return events
 	match action.type:
 		"bid", "pass":
 			_auction_action(seat, action, events)
@@ -210,7 +227,7 @@ func act(seat: int, action: Dictionary) -> Array[Dictionary]:
 			_offer_action(seat, action.type, events)
 		"single":
 			solo = seat
-			stake = 3
+			stake = rules.single_points
 			if mode == "seventh":
 				hands[bidder].append(indicator)
 			mode = "single"
@@ -266,8 +283,9 @@ func to_dict() -> Dictionary:
 
 static func from_dict(state: Dictionary) -> TwentyNine:
 	var game: TwentyNine = new()
+	game.rules = _match_rules(state.get("rules", {}), LEGACY_SINGLE_POINTS)
 	for field: String in SAVE_FIELDS:
-		if state.has(field):
+		if field != "rules" and state.has(field):
 			var value: Variant = state[field]
 			game.set(field, _restore_value(value))
 	if state.has("rng_seed"):
@@ -400,14 +418,9 @@ func _finish_deal(events: Array[Dictionary]) -> void:
 		var full: Array = hands[seat].duplicate()
 		if mode == "seventh" and seat == bidder:
 			full.append(indicator)
-		var pips := 0
-		var jacks := 0
-		for card: String in full:
-			pips += card_points(card)
-			if rank_of(card) == 7:
-				jacks += 1
-		if pips == 0 or jacks == 4:
-			_redeal("no_points" if pips == 0 else "four_jacks", events)
+		var reason := deal_rejection(full)
+		if not reason.is_empty():
+			_redeal(reason, events)
 			return
 	if rules.single_hand:
 		phase = "single"
@@ -415,6 +428,18 @@ func _finish_deal(events: Array[Dictionary]) -> void:
 		_set_turn((dealer + 1) % 4, events)
 	else:
 		_begin_play(events)
+
+
+static func deal_rejection(hand: Array) -> String:
+	var pips := 0
+	var jacks := 0
+	for card: String in hand:
+		var rank := rank_of(card)
+		pips += PIPS[rank]
+		jacks += int(rank == 7)
+	if pips == 0:
+		return "no_points"
+	return "four_jacks" if jacks == 4 else ""
 
 
 func _begin_play(events: Array[Dictionary]) -> void:
@@ -493,13 +518,17 @@ func _play(seat: int, card: String, events: Array[Dictionary]) -> void:
 	history.append(result)
 	events.append(result.duplicate(true))
 	trick = []
-	if history.size() == 8:
+	if history.size() == 8 or _single_stopped():
 		_finish_hand(events)
 	elif hands[taker].is_empty():
 		# A bidder cannot lead the still-hidden seventh card.
 		_redeal("unrevealed", events)
 	else:
 		_set_turn(taker, events)
+
+
+func _single_stopped() -> bool:
+	return solo >= 0 and wins[1 - solo % 2] > 0
 
 
 func _finish_hand(events: Array[Dictionary]) -> void:

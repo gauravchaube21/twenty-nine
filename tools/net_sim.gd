@@ -290,6 +290,7 @@ func _match(count: int) -> void:
 	_check(clients[0].lobby == initial and "Only the host can do that" in notices[1],
 		"nonowner changed lobby settings")
 	var rules := Game.default_rules()
+	rules["single_points"] = 3
 	rules.merge({"forced_dealer": true, "compulsory_ask": true, "joker": true, "reverse": true,
 		"double": count != 2, "single_hand": count == 4}, true)
 	clients[0].configure("Nearby", count % 2, 5, rules)
@@ -309,7 +310,7 @@ func _match(count: int) -> void:
 		_probe({"type": "hello", "version": Wire.VERSION, "name": "Fifth", "seat": -1}, "Lobby is full")
 	clients[0].start()
 	_ticks(4)
-	_check(host.game.phase != "idle" and host.game.rules == rules, "configured match did not start")
+	_check(host.game.phase != "idle" and host.game.rules == Game._match_rules(rules, 6), "configured match did not start")
 	var turns := host._revision
 	clients[1].transport.send(Local.SERVER, {"type": "act", "revision": turns - 1, "action": {"type": "pass"}})
 	clients[1].act({"type": "play", "card": "Js"})

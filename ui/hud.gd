@@ -14,6 +14,7 @@ signal menu_pressed
 signal continue_pressed
 signal continue2_pressed
 signal theme_chosen(id: String)
+signal names_requested           # a long press on a portrait (offline tables only): Player names
 
 const FIRST_STRIP := Vector2(342, 80)
 const HAND_PANEL := Vector2(544, 292)
@@ -33,11 +34,13 @@ var bubbles := {}
 var turn_seat := -1
 var prompt_panel: PanelContainer
 var prompt_title: Label
+var prompt_note: Label
 var prompt_box: VBoxContainer
 var toast: Label
 var banner: PanelContainer
 var banner_title: Label
 var banner_sub: Label
+var banner_sub2: Label
 var banner_btn: Button
 var banner_btn2: Button
 var banner_detail: MatchDetail
@@ -50,6 +53,9 @@ var last_trick_box: PanelContainer
 var theme_box: PanelContainer
 var badge: Control
 var pulse := 0.0
+var names_hold := false       # offline: a long press on a portrait opens "Player names"
+var _holds := {}              # seat -> the press target over its portrait
+var _hold_id := 0
 var mirror_tools := false     # setting: the table buttons sit at the left (left-handed play)
 var _flash_on := false
 # remembered state, replayed by rebuild()
@@ -65,16 +71,24 @@ var _header_msg := ""         # replaces "HAND POINTS" for a moment (marriage)
 var _header_alpha := 1.0
 var _badge := {"state": "none", "suit": "", "mode": ""}
 var _prompt_args := {}
+var _banner_args := {}        # the open banner (result of a hand or of the match), replayed by rebuild(); a flashed headline is never kept
+var complete := false         # true once _build() reached its end: the shell checks it and builds again if a switch left the HUD half made
 var _peek_visible := false
 var _speed_level := 1
 var _bid_values: Array = []
 var _bid_idx := 0
 var _bid_label: Label
 var _last_open_t := 0.0
+var aud: AuctionPanels         # the auction of 1.4: ledger, holder panel, decision bar, list of all turns (ui/auction_panels.gd)
+var sgl: SinglePanels          # the single hand of 1.4: offer, announcement, the line of the player who sits out (ui/single_panels.gd)
+var _solo_seat := -1           # the declarer of a single hand (a ring round the portrait, an inset rule on South's plate)
+var _sits_clear := false       # the packet of the partner who left has gone: a North who sits out may take the role tab below the plate
 
 func setup(t: GameTheme, b: Board3D) -> void:
 	gt = t
 	board = b
+	aud = AuctionPanels.new(self)
+	sgl = SinglePanels.new(self)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	set_anchors_preset(Control.PRESET_TOP_LEFT)
 	_build()
@@ -83,6 +97,7 @@ func setup(t: GameTheme, b: Board3D) -> void:
 	_layout()
 
 func _build() -> void:
+	complete = false
 	ui = Control.new()
 	ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui.pivot_offset = Vector2.ZERO
@@ -99,6 +114,8 @@ func _build() -> void:
 	result_c = _canvas(_draw_result)
 	_build_badge()
 	_build_seats()
+	aud.build(ui)
+	sgl.build(ui)
 	_build_prompt()
 	_build_toolbar()
 	_build_banner()
@@ -107,6 +124,7 @@ func _build() -> void:
 	toast.visible = false
 	toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui.add_child(toast)
+	complete = true
 
 ## Live theme switch: throw the old widgets away and build them again in the new design.
 func rebuild(t: GameTheme) -> void:
@@ -122,8 +140,11 @@ func _apply_state() -> void:
 	set_badge(_badge["state"], _badge["suit"], _badge["mode"], false)
 	btn_peek.visible = _peek_visible
 	btn_speed.set_level(_speed_level)
-	if not _prompt_args.is_empty():
+	if not _prompt_args.is_empty() and not _is_auction_prompt(_prompt_args["legal"]) and not _is_offer_prompt(_prompt_args["legal"]):
 		show_actions(_prompt_args["legal"], _prompt_args["ctx"])
+	if not _banner_args.is_empty():      # the result of a hand waits for its button: it must come back, or the game never goes on
+		var b := _banner_args
+		show_banner(b["title"], b["sub"], b["button"], b["detail"], b["second"], false, b.get("sizes", []))
 	for c in [hand_c, match_c, contract_c, last_c, result_c] + seat_c.values():
 		c.queue_redraw()
 
@@ -252,7 +273,7 @@ func _fg() -> Color:
 ## Model: {mode: none|first|bidding|hand, bid_side, target, total, taken:[a,b], tricks:[a,b], solo, trick_no, points:[a,b]}
 func set_hand(d: Dictionary) -> void:
 	_hand = d
-	hand_c.visible = String(d.get("mode", "none")) != "none"
+	hand_c.visible = String(d.get("mode", "none")) in ["first", "hand"]      # while bidding the ledger stands in the same place
 	hand_c.queue_redraw()
 	contract_c.queue_redraw()
 
@@ -301,7 +322,7 @@ func _draw_hand(c: Control) -> void:
 	if _header_msg != "":
 		_txt(c, _header_msg, 25, 37, 34, hc, -1)
 	else:
-		_txt(c, "TRICKS" if solo else "HAND POINTS", 25, 37, 32, Color(col_fg, 1.0), -1)
+		_txt(c, "TRICKS WON" if solo else "HAND POINTS", 25, 37, 32, Color(col_fg, 1.0), -1)
 		_txt(c, "Trick %d / 8" % int(_hand.get("trick_no", 1)), 518, 37, 32, col_fg, 1)
 	c.draw_rect(Rect2(24, 64, 496, 2), Color(1, 1, 1, 0.23))
 	c.draw_rect(Rect2(271, 77, 2, 194), Color(1, 1, 1, 0.23))
@@ -318,7 +339,17 @@ func _draw_hand(c: Control) -> void:
 			c.draw_style_box(sb, r)
 		_mark(c, side, Vector2(x - (62.0 if side == 1 else 39.0), 98), 21.0)
 		_txt(c, "THEM" if side == 1 else "US", x + 14, 98, 34, k, 0)
-		_txt(c, str(o["taken"]), x, 154, 86, k, 0)
+		if solo and side == int(_hand.get("bid_side", 0)):
+			# the solo side: completed wins in 86 with "/ 8" in 38 on the same baseline, the pair centred
+			var fnt: Font = gt.body_font
+			var w1 := _tw(fnt, str(o["taken"]), 86)
+			var w2 := _tw(fnt, " / 8", 38)
+			var x0 := x - (w1 + w2) * 0.5
+			var base := 154.0 + (fnt.get_ascent(86) - fnt.get_descent(86)) * 0.5
+			c.draw_string(fnt, Vector2(x0, base), str(o["taken"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 86, k)
+			c.draw_string(fnt, Vector2(x0 + w1, base), " / 8", HORIZONTAL_ALIGNMENT_LEFT, -1, 38, k)
+		else:
+			_txt(c, str(o["taken"]), x, 154, 86, k, 0)
 		_txt(c, o["goal_text"], x, 209, 34, col_fg, 0)
 		_txt(c, o["need"], x, 256, 40, k, 0, 244.0)
 	if solo:
@@ -346,12 +377,23 @@ func _draw_contract(c: Control) -> void:
 	var solo: bool = _contract.get("solo", false)
 	var nm := String(_contract.get("name", "You"))
 	if solo:
-		_txt(c, "%s plays alone" % nm if nm != "You" else "You play alone", 23, 28, 36, col_fg, -1, 378.0)
-		var pts: Array = _contract.get("points", [0, 0])
-		_txt(c, "Points   Us %d   Them %d" % [pts[0], pts[1]], 23, 76, 32, col_fg, -1, 378.0)
+		var ss: int = int(_contract.get("side", 0))
+		_mark(c, ss, Vector2(33, 28), 20.0, gt.side_color(ss))
+		_txt(c, "%s plays alone" % nm if nm != "You" else "You play alone", 56, 28, 36, col_fg, -1, 350.0)
+		_txt(c, "No trump · %d game points" % int(_contract.get("stake", 6)), 23, 76, 32, col_fg, -1, 378.0)
 		return
 	var bid := int(_contract.get("bid", 0))
 	var font: Font = gt.body_font
+	var mult := int(_contract.get("mult", 1))
+	if mult > 1:
+		# doubled: the bid on top, who doubled and the new value below
+		_txt(c, "You bid %d" % bid if nm == "You" else "%s bid %d" % [nm, bid], 23, 31, 34, col_fg, -1, 208.0)
+		var by := String(_contract.get("doubler", ""))
+		var line := ("Doubled ×2" if mult == 2 else "Redoubled ×4") + ((" by " + by) if by != "" and mult == 2 else "")
+		_txt(c, line, 23, 74, 30, gt.col("acc"), -1, 378.0)
+		if not _contract.get("hide_trump", false):
+			_txt(c, "Trump", 274, 31, 30, col_fg, 0)
+		return
 	if nm != "You" and _tw(font, "%s bid %d" % [nm, bid], 36) > 208.0:
 		_txt(c, nm, 23, 34, 32, col_fg, -1, 208.0)
 		_txt(c, "bid %d" % bid, 23, 72, 32, col_fg, -1, 208.0)
@@ -470,6 +512,15 @@ func _build_seats() -> void:
 		ui.add_child(root)
 		seat_c[seat] = root
 		root.draw.connect(_draw_seat.bind(root, seat))
+		if board.rel_seat(seat) != 0:
+			var hold := Control.new()          # the portrait: held for 0.6 s it opens Player names (only when names_hold)
+			hold.position = Vector2(86, 36)
+			hold.size = Vector2(128, 128)
+			hold.mouse_filter = Control.MOUSE_FILTER_STOP if names_hold else Control.MOUSE_FILTER_IGNORE
+			hold.gui_input.connect(_hold_input)
+			hold.accessibility_name = "Player portrait. Hold to change the names."
+			root.add_child(hold)
+			_holds[seat] = hold
 		if not _seat_state.has(seat):
 			_seat_state[seat] = {"won": false, "turn": false}
 		var bub := PanelContainer.new()
@@ -497,6 +548,8 @@ func _draw_seat(c: Control, seat: int) -> void:
 	var py := cen.y + (72.0 if rel != 0 else 0.0)
 	if rel != 0:
 		var tex: Texture2D = gt.seat_portrait(rel)
+		if seat == _solo_seat:
+			c.draw_arc(cen, 74.0, 0, TAU, 72, col, 6.0, true)      # the player who declared the single hand
 		if won or turn:
 			c.draw_arc(cen, 70.5, 0, TAU, 72, col if won else Color(0.99, 0.96, 0.88), 9.0 if won else 4.0, true)
 		c.draw_circle(cen, 64.0, gt.col("edge"))
@@ -524,6 +577,13 @@ func _draw_seat(c: Control, seat: int) -> void:
 	sb.set_border_width_all(4 if (won or turn) else 2)
 	sb.set_corner_radius_all(25)
 	c.draw_style_box(sb, r)
+	if seat == _solo_seat and rel == 0:
+		var inset := StyleBoxFlat.new()          # South declared: an inset rule on the plate instead of a ring
+		inset.bg_color = Color(0, 0, 0, 0)
+		inset.border_color = col
+		inset.set_border_width_all(4)
+		inset.set_corner_radius_all(20)
+		c.draw_style_box(inset, r.grow(-5.0))
 	if won:
 		c.draw_circle(Vector2(r.position.x + 29, py), 15.0, ink)
 	_mark(c, side, Vector2(r.position.x + 29, py), 18.0)
@@ -534,13 +594,24 @@ func _draw_seat(c: Control, seat: int) -> void:
 	var role := String(_roles.get(seat, ""))
 	if role != "":
 		var tw := _tw(gt.body_font, role, 30) + 30.0
+		if _solo_seat >= 0:
+			tw = maxf(tw, 150.0)          # during a single hand the tabs are 150 x 42
 		var tr: Rect2
+		var narrow := W * 0.5 + 287.0 > W - 460.0      # the tab beside North would meet the contract
 		if rel == 0:
 			tr = Rect2(cen.x - tw * 0.5, py - 26 - 8 - 42, tw, 42)
 		elif rel == 2:
-			tr = Rect2(cen.x + w * 0.5 + 14, py - 21, tw, 42)
+			if narrow and _solo_seat >= 0:
+				if role == "Sits out" and _sits_clear:
+					tr = Rect2(cen.x - 75.0, 213.0, 150.0, 42.0)      # below the plate, once the packet has gone
+				else:
+					role = ""      # an active North: "Solo" is in the contract and the plate stays clear; the announcement carries the role meanwhile
+			else:
+				tr = Rect2(cen.x + w * 0.5 + 14, py - 21, tw, 42)
 		else:
 			tr = Rect2(cen.x - tw * 0.5, py + 26 + 8, tw, 42)
+		if role == "":
+			return
 		var tb := StyleBoxFlat.new()
 		tb.bg_color = Color(ink, 0.98)
 		tb.set_corner_radius_all(16)
@@ -569,6 +640,22 @@ func _draw_kind(c: CanvasItem, kind: String, at: Vector2, ink: Color, fg: Color,
 var seat_kind := {}
 var _timer_seat := -1
 var _timer_frac := 0.0
+
+func set_names_hold(on: bool) -> void:
+	names_hold = on
+	for s in _holds:
+		if is_instance_valid(_holds[s]):
+			(_holds[s] as Control).mouse_filter = Control.MOUSE_FILTER_STOP if on else Control.MOUSE_FILTER_IGNORE
+
+func _hold_input(e: InputEvent) -> void:
+	if not (e is InputEventMouseButton) or e.button_index != MOUSE_BUTTON_LEFT:
+		return
+	_hold_id += 1
+	if e.pressed:
+		var id := _hold_id
+		get_tree().create_timer(0.6).timeout.connect(func():
+			if id == _hold_id and names_hold:
+				names_requested.emit())
 
 func set_seat_kinds(kinds: Dictionary) -> void:
 	if kinds == seat_kind:
@@ -725,6 +812,12 @@ func _build_prompt() -> void:
 	prompt_title = _label("", 36, gt.col("acc"), true)
 	prompt_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(prompt_title)
+	prompt_note = _label("", 32, gt.col("fg"))
+	prompt_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	prompt_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	prompt_note.custom_minimum_size.x = 620
+	prompt_note.visible = false
+	v.add_child(prompt_note)
 	prompt_box = VBoxContainer.new()
 	prompt_box.add_theme_constant_override("separation", 8)
 	prompt_box.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -736,6 +829,46 @@ func _build_prompt() -> void:
 func hide_prompt() -> void:
 	_prompt_args = {}
 	prompt_panel.visible = false
+	aud.clear_decision()
+	sgl.clear_decision()
+
+## The offer of a single hand (skip and single are legal together only there).
+func _is_offer_prompt(legal: Array) -> bool:
+	for a in legal:
+		if a["type"] == "single":
+			return true
+	return false
+
+## The offer going round (or {}): whose turn it is and the stake. The local player's own answer comes with show_actions.
+func set_single_offer(model: Dictionary) -> void:
+	sgl.set_offer(model)
+
+func set_solo(declarer: int, sitting: int) -> void:
+	_solo_seat = declarer
+	_sits_clear = false
+	sgl.set_sitting_out(sitting, declarer)
+	for s in seat_c:
+		seat_c[s].queue_redraw()
+
+func set_sits_clear(v: bool) -> void:
+	_sits_clear = v
+	for s in seat_c:
+		seat_c[s].queue_redraw()
+
+## The turn of the local player in the auction (pass is only ever legal there).
+func _is_auction_prompt(legal: Array) -> bool:
+	for a in legal:
+		if a["type"] == "pass":
+			return true
+	return false
+
+## The public auction for the ledger and the centre panels ({} hides them). The controller owns the model.
+func set_auction(model: Dictionary) -> void:
+	aud.set_model(model)
+
+## True when the list of all turns was open and is closed now (Android Back, Escape).
+func close_auction_history() -> bool:
+	return aud.close_history()
 
 func _row() -> HBoxContainer:
 	var h := HBoxContainer.new()
@@ -745,6 +878,14 @@ func _row() -> HBoxContainer:
 
 func show_actions(legal: Array, ctx: Dictionary) -> void:
 	_prompt_args = {"legal": legal, "ctx": ctx}
+	if _is_auction_prompt(legal) and aud.active():
+		prompt_panel.visible = false
+		aud.set_decision(legal, ctx)
+		return
+	if _is_offer_prompt(legal):
+		prompt_panel.visible = false
+		sgl.set_decision(legal, ctx)
+		return
 	if _flash_on:
 		banner.visible = false
 		_flash_on = false
@@ -752,6 +893,7 @@ func show_actions(legal: Array, ctx: Dictionary) -> void:
 		prompt_box.remove_child(c)
 		c.queue_free()
 	var title := ""
+	var note := ""
 	var has := {}
 	for a in legal:
 		has[a["type"]] = true
@@ -762,6 +904,7 @@ func show_actions(legal: Array, ctx: Dictionary) -> void:
 		title = "Choose your trump (secret)"
 	elif has.has("double") or has.has("redouble"):
 		title = "Double?" if has.has("double") else "Redouble?"
+		note = double_note(has.has("double"), ctx)
 	else:
 		title = "Your move"
 		centered = false
@@ -815,7 +958,7 @@ func show_actions(legal: Array, ctx: Dictionary) -> void:
 			"redouble":
 				b = _button("Redouble (x4)", Vector2(260, 120), 34, true)
 			"skip":
-				b = _button("No" if not has.has("play") else "Not now", Vector2(170, 120), 34)
+				b = _button(("No double" if has.has("double") else ("No redouble" if has.has("redouble") else "No")) if not has.has("play") else "Not now", Vector2(190, 120), 34)
 			"single":
 				b = _button("Play alone", Vector2(220, 120), 32)
 			"ask":
@@ -844,9 +987,24 @@ func show_actions(legal: Array, ctx: Dictionary) -> void:
 		prompt_box.add_child(row2)
 	prompt_title.text = title
 	prompt_title.visible = centered
+	prompt_note.text = note
+	prompt_note.visible = note != ""
 	prompt_panel.visible = true
 	_layout()
 	_layout.call_deferred()
+
+## Who a seat is in a sentence: "you", or the name (the direction when two names coincide).
+func who_is(seat: int, you := "you") -> String:
+	if seat < 0:
+		return "someone"
+	return you if gt.rel(seat) == 0 else PlayerNames.short_label(seat, gt)
+
+## The sentence under "Double?" / "Redouble?": who holds the bid, who doubled whom and what the hand is worth then.
+func double_note(is_double: bool, ctx: Dictionary) -> String:
+	var bid := int(ctx.get("bid", ctx.get("high", 0)))
+	if is_double:
+		return "%s holds the bid at %d. Doubling plays this hand for 2 game points." % [who_is(int(ctx.get("bidder", -1)), "You"), bid]
+	return "%s doubled your bid of %d. Redoubling plays this hand for 4 game points." % [who_is(int(ctx.get("doubler", -1)), "You"), bid]
 
 func show_toast(text: String, life := 2.2) -> void:
 	toast.text = text
@@ -1015,6 +1173,9 @@ func _build_banner() -> void:
 	banner_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	banner_sub = _label("", 32, gt.col("fg"))
 	banner_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	banner_sub2 = _label("", 32, gt.col("fg"))
+	banner_sub2.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	banner_sub2.visible = false
 	banner_btn = _button("Continue", Vector2(260, 120), 38, true)
 	banner_btn.pressed.connect(func(): continue_pressed.emit())
 	banner_btn2 = _button("Lobby", Vector2(260, 120), 38, false)
@@ -1023,6 +1184,7 @@ func _build_banner() -> void:
 	banner_detail = MatchDetail.new()
 	v.add_child(banner_title)
 	v.add_child(banner_sub)
+	v.add_child(banner_sub2)
 	v.add_child(banner_detail)
 	var buttons := HBoxContainer.new()
 	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -1034,35 +1196,68 @@ func _build_banner() -> void:
 	banner.visible = false
 	ui.add_child(banner)
 
-func show_banner(title: String, sub: String, button := "Continue", detail := false, second := "") -> void:
+func show_banner(title: String, sub: String, button := "Continue", detail := false, second := "", fade := true, sizes: Array = []) -> void:
 	_flash_on = false
+	_banner_args = {"title": title, "sub": sub, "button": button, "detail": detail, "second": second, "sizes": sizes}
+	var lines := sub.split("\n", true, 1) if not sizes.is_empty() else PackedStringArray([sub])
+	banner_title.add_theme_font_size_override("font_size", int(sizes[0]) if not sizes.is_empty() else 64)
+	banner_sub.add_theme_font_size_override("font_size", int(sizes[1]) if not sizes.is_empty() else 32)
+	banner_sub2.add_theme_font_size_override("font_size", int(sizes[2]) if not sizes.is_empty() else 32)
+	banner_sub2.text = lines[1] if lines.size() > 1 else ""
+	banner_sub2.visible = lines.size() > 1
 	banner_btn2.visible = second != ""
 	banner_btn2.text = second
 	banner_detail.visible = detail
 	if detail:
 		banner_detail.setup(gt, _match, ui_label_font())
 	banner_title.text = title
-	banner_sub.text = sub
+	banner_sub.text = lines[0]
 	banner_sub.visible = sub != ""
 	banner_btn.text = button
 	banner_btn.visible = button != ""
 	banner.visible = true
 	banner.reset_size()
-	banner.modulate.a = 0.0
+	banner.modulate.a = 0.0 if fade else 1.0
 	_layout()
-	var tw := banner.create_tween()
-	tw.tween_property(banner, "modulate:a", 1.0, 0.25)
+	if fade:
+		var tw := banner.create_tween()
+		tw.tween_property(banner, "modulate:a", 1.0, 0.25)
 
 func ui_label_font() -> Font:
 	return gt.body_font
 
+## The controller calls this while it waits for the button of a result: a banner that is lost for any reason comes back.
+func ensure_banner() -> void:
+	if not complete or not is_instance_valid(banner):      # a half built HUD is the shell's to repair (check_interface), not ours
+		return
+	if not _banner_args.is_empty() and not banner.visible and not _flash_on:
+		var b := _banner_args
+		show_banner(b["title"], b["sub"], b["button"], b["detail"], b["second"], false, b.get("sizes", []))
+
+## Same for the prompt of the human's own turn (bid, trump, double...).
+func ensure_prompt() -> void:
+	if not complete or not is_instance_valid(prompt_panel):
+		return
+	if _prompt_args.is_empty() or not visible:
+		return
+	if _is_offer_prompt(_prompt_args["legal"]):
+		if sgl.decision.is_empty():
+			show_actions(_prompt_args["legal"], _prompt_args["ctx"])
+	elif _is_auction_prompt(_prompt_args["legal"]) and aud.active():
+		if aud.decision.is_empty() or not aud.bar.visible:
+			show_actions(_prompt_args["legal"], _prompt_args["ctx"])
+	elif not prompt_panel.visible:
+		show_actions(_prompt_args["legal"], _prompt_args["ctx"])
+
 func hide_banner() -> void:
 	_flash_on = false
+	_banner_args = {}
 	banner.visible = false
 
 ## A short headline high on the table; the bid prompt takes its place when it appears.
 func flash_title(title: String, life := 1.5) -> void:
 	show_banner(title, "", "")
+	_banner_args = {}      # a headline fades by itself: never brought back by a theme switch
 	_flash_on = true
 	var tw := banner.create_tween()
 	tw.tween_interval(life)
@@ -1088,7 +1283,7 @@ func _layout() -> void:
 	var d := Vector2(W, 1080)
 	hand_c.position = Vector2(24, 24)
 	hand_c.size = HAND_PANEL
-	hand_c.visible = String(_hand.get("mode", "none")) != "none"
+	hand_c.visible = String(_hand.get("mode", "none")) in ["first", "hand"]
 	match_c.position = Vector2(W - 448, 24)
 	match_c.size = Vector2(424, 72)
 	contract_c.position = Vector2(W - 448, 114)
@@ -1097,6 +1292,8 @@ func _layout() -> void:
 	last_c.size = Vector2(424, 120)
 	result_c.position = Vector2(W * 0.5 - 326, 360)
 	result_c.size = Vector2(652, 90)
+	aud.layout(W)
+	sgl.layout(W)
 	badge.position = Vector2(W - 80 - 60, 166 - 60)
 	board.badge_px = badge_center()
 	board.badge_size = 74.0
@@ -1138,3 +1335,5 @@ func _place_prompt(d: Vector2) -> void:
 
 func _process(dt: float) -> void:
 	pulse += dt
+	if aud != null:
+		aud.process_wash()

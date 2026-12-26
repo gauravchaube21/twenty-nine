@@ -64,6 +64,8 @@ var badge_px := Vector2(1840, 166)      # screen position of the trump badge (se
 var badge_size := 74.0                  # in design units
 var queued_id := ""                     # a card tapped while it could not yet be played
 var skip_fx := false
+var lock_select := false                # a decision is open (bid, trump, double, single hand): taps on the hand lift nothing
+var _stock_hidden := false
 var switching := false
 var played_by := {}       # seat -> card id in the current trick
 var rng := RandomNumberGenerator.new()
@@ -203,20 +205,7 @@ func view_size() -> Vector2:
 	return get_viewport().get_visible_rect().size
 
 func safe_rect() -> Rect2:
-	var vs := view_size()
-	var win := get_window()
-	var scr := DisplayServer.screen_get_size()
-	var sa := DisplayServer.get_display_safe_area()
-	if sa.size == Vector2i.ZERO or scr == Vector2i.ZERO:
-		return Rect2(Vector2.ZERO, vs)
-	var wsz := Vector2(win.size)
-	var kx := vs.x / maxf(wsz.x, 1.0)
-	var ky := vs.y / maxf(wsz.y, 1.0)
-	var l := maxf(sa.position.x - win.position.x, 0.0) * kx
-	var t := maxf(sa.position.y - win.position.y, 0.0) * ky
-	var r := maxf((win.position.x + wsz.x) - (sa.position.x + sa.size.x), 0.0) * kx
-	var b := maxf((win.position.y + wsz.y) - (sa.position.y + sa.size.y), 0.0) * ky
-	return Rect2(Vector2(l, t), vs - Vector2(l + r, t + b))
+	return SafeArea.rect(get_viewport(), get_window())
 
 ## View pixels per design unit.
 func unit() -> float:
@@ -497,6 +486,12 @@ func move_card(c: Card3D, target: Transform3D, dur: float, arc := 0.0, delay := 
 
 func take_from_stock() -> Card3D:
 	return stock.pop_back()
+
+## The auction's decision bar stands in front of the stock: the stock is not drawn while the bar is up, so no loose back peeks out.
+func hide_stock(on: bool) -> void:
+	_stock_hidden = on
+	for c in stock:
+		c.visible = not on
 
 func assign(c: Card3D, id: String) -> void:
 	c.set_id(id, theme)
@@ -830,7 +825,7 @@ func _try_play(id: String) -> void:
 
 func _key(event: InputEventKey) -> void:
 	var h: Array = hands[local_seat]
-	if h.is_empty():
+	if h.is_empty() or lock_select:
 		return
 	var i := h.find(selected)
 	match event.keycode:
@@ -1064,22 +1059,99 @@ func anim_peek(face_id: String) -> void:
 	if c == marker:
 		c.set_id(prev, theme)
 
-## Single hand: the indicator goes away unused (back into the bidder's hand when it is a real card).
-func anim_unseal(owner: int) -> void:
-	if sealed_card == null:
-		return
-	var c := sealed_card
-	sealed_card = null
-	if c == marker:
-		c.visible = false
-	else:
-		c.visible = true
-		c.global_transform = badge_back_xf()
-		hands[owner].append(c.id)
-		if owner == local_seat:
-			hands[owner].sort_custom(func(x, y): return sort_key(x) < sort_key(y))
-		layout_hand(owner, true, 0.5)
-		await wait(0.5)
+## Single hand, "clear one place" (design/direction_1_4.md): the declarer's partner R leaves the table. One block of 920 ms:
+## 0-240 a withheld seventh card goes back to the original bidder (the ordinary marker is retired unseen); 240-440 the eight cards of R
+## close into one packet (South's faces turn to backs in the first 140); 440-760 the packet slides out behind R's own plate and fades
+## in the last 100. `hook(ms)` runs every frame (the HUD's announcement). R's cards stay in the game state, not on the table.
+const CLEAR_MS := 920.0
+
+func anim_single_clear(sitting: int, bidder_seat: int, hook: Callable) -> void:
+	var W := design_w()
+	var C := W * 0.5
+	var rr := rel_seat(sitting)
+	var keep_back := ""
+	var returned: Card3D = null
+	if sealed_card != null:
+		var sc := sealed_card
+		sealed_card = null
+		if sc == marker or sc.id == "":
+			sc.visible = false                           # an ordinary marker leaves unseen
+		else:
+			# a real withheld seventh card goes back to the bidder's fan; it turns over privately unless that hand is the one leaving
+			sc.visible = true
+			sc.set_alpha(1.0)
+			sc.hand_space = true
+			sc.global_transform = badge_back_xf()
+			hands[bidder_seat].append(sc.id)
+			if bidder_seat == local_seat:
+				hands[bidder_seat].sort_custom(func(x, y): return sort_key(x) < sort_key(y))
+			returned = sc
+			if bidder_seat == sitting:
+				keep_back = sc.id
+			else:
+				layout_hand(bidder_seat, true, t(0.24))
+	var ids: Array = hands[sitting].duplicate()
+	var n := ids.size()
+	var cards: Array[Card3D] = []
+	for id: String in ids:
+		cards.append(cards_by_id(id))
+	# by relative seat: [gather centre, width, height, roll, exit centre] (design units)
+	var spec := {0: [Vector2(C, 960), 156.0, 228.0, 0.0, Vector2(C, 1210)],
+		2: [Vector2(C, 268), 96.0, 140.0, 0.0, Vector2(C, -90)],
+		3: [Vector2(296, 466), 96.0, 140.0, -90.0, Vector2(-90, 466)],
+		1: [Vector2(W - 296, 466), 96.0, 140.0, 90.0, Vector2(W + 90, 466)]}
+	var sp: Array = spec[rr]
+	var still := reduced
+	var fired := {}
+	var frame := func(ms: float) -> void:
+		if ms >= 240.0 and not fired.has("sweep"):
+			fired["sweep"] = true
+			if not block_skipped and not still:
+				sfx_vol.emit("sweep", -6.0)
+		var ret := _ease(ms / 240.0)
+		var close := 0.0 if still else _ease((ms - 240.0) / 200.0)
+		var slide := 0.0 if still else _ease((ms - 440.0) / 320.0)
+		var turn := _ease((ms - 240.0) / 140.0)
+		var alpha := 1.0
+		if still:
+			alpha = 1.0 - _ease((ms - 240.0) / 100.0)
+		else:
+			alpha = 1.0 - _ease((ms - 660.0) / 100.0)
+		for j in n:
+			var c: Card3D = cards[j]
+			if c == null:
+				continue
+			var from := slot_pose(sitting, j, n)
+			var off := Vector2(-0.6 * j, 0.6 * j)
+			var gather: Array = [(sp[0] as Vector2) + off, sp[3], sp[1], sp[2]]
+			var out: Array = [(sp[4] as Vector2) + off, sp[3], sp[1], sp[2]]
+			if c == returned and ms < 240.0:
+				# the seventh card comes back from the badge to its slot, face down (it is part of the leaving hand)
+				var b := badge_pose()
+				from = _between(b, from, ret)
+			var p := _between(_between(from, gather, close), out, slide)
+			var back := 0.0 if rr == 0 else 1.0
+			if rr == 0:
+				back = 1.0 if c.id == keep_back else turn
+			c.visible = true
+			c.hand_space = true
+			c.set_alpha(alpha)
+			place(c, p[0], p[1], p[2], p[3], 1.0, back, j * 0.004)
+		if hook.is_valid():
+			hook.call(ms)
+	await run_block(CLEAR_MS, frame, block_rate())
+	for c in cards:
+		if c != null:
+			c.visible = false
+			c.set_alpha(1.0)
+			c.hand_space = false
+			if c.has_meta("sh"):
+				c.remove_meta("sh")
+	hands[sitting] = []
+	relayout(false)
+
+func cards_by_id(id: String) -> Card3D:
+	return cards[id] if cards.has(id) else null
 
 func anim_play(seat: int, id: String, quick := false) -> void:
 	sfx.emit("play")
@@ -1206,10 +1278,14 @@ func anim_reveal(owner: int, id: String, suit: String, mode: String) -> void:
 	c.global_transform = badge_back_xf()
 	# one picture at a time: the indicator comes out of the badge, turns over and rises to the middle, large, facing the player
 	var hero := hero_xf()
+	var vs := view_size()
+	var early: bool = bool(theme.data.get("reveal_early", false))      # a decoration that starts with the turn of the card (it sits behind the card's reveal pose)
+	if early:
+		reveal_fx.emit(Vector2(vs.x * 0.5, vs.y * 0.43), suit, String(theme.data.get("reveal", "")))
 	var tw := move_card(c, hero, t(0.42), 0.5, 0.0, 0.5)
 	await tw.finished
-	var vs := view_size()
-	reveal_fx.emit(Vector2(vs.x * 0.5, vs.y * 0.43), suit, String(theme.data.get("reveal", "")))
+	if not early:
+		reveal_fx.emit(Vector2(vs.x * 0.5, vs.y * 0.43), suit, String(theme.data.get("reveal", "")))
 	await wait(0.62)
 	sealed_card = null
 	if joins_hand:
@@ -1255,6 +1331,14 @@ func anim_marriage(seat: int, pair: Array) -> void:
 ## Cards turn over in a wave (a shader squash, so cards in flight are not disturbed), come back in the new
 ## design, and the backdrop cross-fades. The new theme must be fully loaded (faces built) before this is called.
 ## A running deal or award keeps its clock: its poses are recomputed every frame.
+## Ends a switch: every card wears the new theme. Also the way out when a switch was stopped half way (the shell calls it then).
+func finish_switch() -> void:
+	for c in all_cards:
+		if c.get_meta("themed", "") != theme.id:
+			c.set_meta("themed", theme.id)
+			c.retheme(theme)
+	switching = false
+
 func switch_theme(nt: GameTheme) -> void:
 	switching = true
 	theme = nt
@@ -1265,6 +1349,10 @@ func switch_theme(nt: GameTheme) -> void:
 	nb.setup(nt)
 	nb.modulate.a = 0.0
 	var ob := backdrop
+	nb.quiet = ob.quiet                                  # reduced motion carries over to the new table
+	nb.set_process(ob.is_processing())
+	if nb.rain != null:
+		nb.rain.visible = ob.is_processing()
 	backdrop = nb
 	var tb := create_tween()
 	tb.tween_property(nb, "modulate:a", 1.0, 0.9)
@@ -1289,8 +1377,4 @@ func switch_theme(nt: GameTheme) -> void:
 				c.retheme(nt), 0.0, 1.0, 0.5)
 		tw.tween_callback(func(): c.set_param("wave", 0.0))
 	await get_tree().create_timer(1.2).timeout
-	for c in all_cards:
-		if c.get_meta("themed", "") != nt.id:
-			c.set_meta("themed", nt.id)
-			c.retheme(nt)
-	switching = false
+	finish_switch()

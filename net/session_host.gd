@@ -223,6 +223,8 @@ static func from_dict(save: Dictionary, link: Local, now: int = -1) -> RefCounte
 	host.epoch = int(save.get("epoch", 1))
 	host._settings = {"name": save.settings.name, "bot": int(save.settings.bot),
 		"seconds": int(save.settings.seconds), "rules": save.settings.rules.duplicate()}
+	if host._settings.rules.has("single_points"):
+		host._settings.rules["single_points"] = int(host._settings.rules["single_points"])   # JSON made it a float
 	host.game = Game.from_dict(save.game)
 	host._revision = int(save.revision)
 	host._actions = int(save.get("actions", save.revision))

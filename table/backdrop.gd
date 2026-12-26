@@ -14,6 +14,8 @@ var img_size := Vector2(1664, 928)
 var style := ""
 var gt: GameTheme
 var _t := 0.0
+var quiet := false                  # reduced motion: the water reflection stays at its first frame
+var _glint: GradientTexture2D
 var _rng := RandomNumberGenerator.new()
 var _items: Array = []
 var _petals: Array = []
@@ -23,7 +25,8 @@ const WALL_BOTTOM := 0.43
 ## [x, y, direction (rad), leaves] of the clusters, in picture units
 const LEAF_CLUSTERS := [[0.56, 0.05, 1.9, 5], [0.78, 0.04, 1.6, 6], [0.93, 0.12, 2.1, 5], [0.68, 0.22, 1.7, 4], [0.88, 0.30, 1.9, 4], [0.07, 0.07, 1.3, 4], [0.14, 0.30, 1.5, 4]]
 
-func setup(theme: GameTheme) -> void:
+## `ambient` false = a still picture (the home screen: no reflection, no leaves, no rain).
+func setup(theme: GameTheme, ambient := true) -> void:
 	gt = theme
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	img_size = Vector2(theme.backdrop.get_width(), theme.backdrop.get_height())
@@ -54,7 +57,7 @@ func setup(theme: GameTheme) -> void:
 	rail.material = mat
 	rail.visible = false
 	add_child(rail)
-	style = String(theme.data.get("ambient", ""))
+	style = String(theme.data.get("ambient", "")) if ambient else ""
 	_rng.seed = 7
 	if style == "rain":
 		rain = ColorRect.new()
@@ -64,7 +67,7 @@ func setup(theme: GameTheme) -> void:
 		rm.shader = load("res://table/rain.gdshader")
 		rain.material = rm
 		add_child(rain)
-	lamp_defs = theme.data.get("lamps", [])
+	lamp_defs = theme.data.get("lamps", []) if ambient else []
 	var grad := Gradient.new()
 	grad.set_color(0, Color(1.0, 0.82, 0.5, 1.0))
 	grad.set_color(1, Color(1.0, 0.6, 0.2, 0.0))
@@ -85,11 +88,11 @@ func setup(theme: GameTheme) -> void:
 		l.material = cm
 		add_child(l)
 		lamps.append(l)
-	if style in ["fireflies", "passing_lights", "kite", "leaf_shade"]:
+	if style in ["fireflies", "passing_lights", "kite", "leaf_shade", "water"]:
 		amb = Control.new()
 		amb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		amb.set_anchors_preset(Control.PRESET_FULL_RECT)
-		if style not in ["kite", "leaf_shade"]:       # lights add; the kite and the leaf shadows are drawn normally (shadows darken)
+		if style not in ["kite", "leaf_shade", "water"]:       # lights add; the kite, the leaf shadows and the water glints are drawn normally (shadows darken)
 			var cm2 := CanvasItemMaterial.new()
 			cm2.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
 			amb.material = cm2
@@ -107,6 +110,18 @@ func _init_items() -> void:
 		"passing_lights":
 			for i in range(18):
 				_items.append({"left": i % 2 == 0, "y": _rng.randf_range(0.10, 0.34), "x": _rng.randf(), "sp": _rng.randf_range(0.12, 0.35), "w": _rng.randf_range(0.01, 0.03)})
+		"water":
+			# one soft reflection of the dawn: five feathered ellipses, a radial fade made once
+			var g := Gradient.new()
+			g.set_color(0, Color(1, 1, 1, 1))
+			g.set_color(1, Color(1, 1, 1, 0))
+			_glint = GradientTexture2D.new()
+			_glint.gradient = g
+			_glint.fill = GradientTexture2D.FILL_RADIAL
+			_glint.fill_from = Vector2(0.5, 0.5)
+			_glint.fill_to = Vector2(1.0, 0.5)
+			_glint.width = 128
+			_glint.height = 128
 		"leaf_shade":
 			# soft leaf shadows on the plaster wall: clusters of leaves on a short stem, each sways a little on its own slow period.
 			# Every leaf stays between the top of the picture and WALL_BOTTOM (above the table's far edge) and outside the arch opening.
@@ -137,7 +152,15 @@ func geometry() -> Array:
 	var s := maxf(vs.x / img_size.x, vs.y * float(bd.get("zoom", 1.0)) / img_size.y)
 	var pan := float(bd.get("pan", 0.0)) * u
 	var h := img_size.y * s
-	return [s, Vector2((vs.x - img_size.x * s) * 0.5, minf(vs.y - h, 0.0) - pan), pan]
+	var top := minf(vs.y - h, 0.0) - pan
+	# backdrop.rail_pin: on a wide window the cover crop lifts the far edge of the table (the horizon with it); keep it at that
+	# many design units from the top by letting the picture sink, as far as the picture's own top allows (the bottom is quiet foreground)
+	var pin := float(bd.get("rail_pin", 0.0)) * u
+	if pin > 0.0:
+		var rail_y := top + float(gt.data.get("table_far", 0.5)) * h
+		if rail_y < pin:
+			top = minf(top + (pin - rail_y), 0.0)
+	return [s, Vector2((vs.x - img_size.x * s) * 0.5, top), pan]
 
 func to_screen(n: Vector2) -> Vector2:
 	var g := geometry()
@@ -185,6 +208,8 @@ func _draw_ambient() -> void:
 			_draw_kite()
 		"leaf_shade":
 			_draw_leaves()
+		"water":
+			_draw_water()
 
 func _glow(c: Vector2, r: float, col: Color) -> void:
 	amb.draw_circle(c, r, Color(col, col.a * 0.18))
@@ -251,6 +276,31 @@ func _draw_kite() -> void:
 		amb.draw_colored_polygon(PackedVector2Array([tp, tp + Vector2(-bw, -bw * 0.7), tp + Vector2(-bw, bw * 0.7)]), Color("#bd2430"))
 		amb.draw_colored_polygon(PackedVector2Array([tp, tp + Vector2(bw, -bw * 0.7), tp + Vector2(bw, bw * 0.7)]), Color("#bd2430"))
 		prev = tp
+
+## The reflection of the first light (design/theme_sixth.md): five horizontal feathered ellipses under the gap in the hills,
+## each drifting a little sideways and breathing on a 12 s period, one after another. Offsets and sizes are in pixels of a 1664 wide
+## picture; the origin is the gap in the hills of this painting (the picture's x 0.659, y 0.300). Quiet mode freezes it at t = 0.
+const WATER_ORIGIN := Vector2(0.659, 0.300)
+const WATER_OFFSETS := [Vector2(-6, 0), Vector2(12, 11), Vector2(-15, 21), Vector2(4, 34), Vector2(-9, 48)]
+const WATER_WIDTHS := [34.0, 52.0, 70.0, 92.0, 116.0]
+
+func _draw_water() -> void:
+	if _glint == null or size.y < 10.0:
+		return
+	var g := geometry()
+	var k: float = float(g[0]) * img_size.x / 1664.0        # screen pixels per pixel of the 1664 wide design picture
+	var t_ms := 0.0 if quiet else _t * 1000.0
+	var rail_y: float = (g[1] as Vector2).y + float(gt.data.get("table_far", 0.45)) * img_size.y * float(g[0])
+	for i in range(5):
+		var p := TAU * (t_ms / 12000.0 + i / 5.0)
+		var o: Vector2 = WATER_OFFSETS[i]
+		var c := to_screen(WATER_ORIGIN) + Vector2(o.x + 5.0 * sin(p), o.y) * k
+		var w: float = WATER_WIDTHS[i] * k
+		var h := 3.0 * k
+		var a := 0.13 + 0.07 * cos(p)
+		if c.y + h > rail_y - 18.0 * _px():          # never within 18 pixels of the rail
+			continue
+		amb.draw_texture_rect(_glint, Rect2(c - Vector2(w, h) * 0.5, Vector2(w, h)), false, Color(1.0, 0.796, 0.6, a))
 
 func _draw_leaves() -> void:
 	var k := _px()

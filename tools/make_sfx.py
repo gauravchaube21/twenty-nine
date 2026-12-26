@@ -5,6 +5,7 @@ import numpy as np
 SR = 44100
 # tone: partials (ratio, level, decay s) of the theme's instrument; scale in semitones from root; card: paper brightness 0..1
 THEMES = {
+ "pearl":     dict(root=349.2, scale=[0, 4, 7, 9, 12, 16], card=.47, tone=[(1, 1, 1.15), (2, .28, .65), (3.98, .16, .4), (6.1, .06, .16)], air=.025),
  "veranda":   dict(root=293.7, scale=[0, 4, 7, 9, 12, 16], card=.35, tone=[(1, 1, .9), (2, .35, .5), (3.9, .18, .18)], air=.06),
  "marble":    dict(root=349.2, scale=[0, 3, 7, 10, 12, 15], card=.6, tone=[(1, 1, 1.4), (2.01, .5, 1.0), (3.02, .3, .6), (5.4, .12, .3)], air=.02),
  "kite":      dict(root=392.0, scale=[0, 4, 7, 9, 12, 16], card=.85, tone=[(1, 1, .5), (2, .55, .35), (3, .2, .2), (4.1, .1, .1)], air=.08),

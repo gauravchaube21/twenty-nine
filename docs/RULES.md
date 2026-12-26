@@ -40,11 +40,14 @@ Sources: knightscave.com/how-to-play-29 (the owner's reference, wins on conflict
 | Seventh card as trump | on | off |
 | Joker: no trump | off | on |
 | Reverse (7 high, J low) | off | on |
-| Single hand | off | on: 3 points, alone against two, no trump |
+| Single hand | off | on: alone against two, no trump |
+| Single-hand stake | 6 game points | 3 game points via core settings |
 | Under half the bid | off | on: loss counts double |
 | Asking for trump | optional | compulsory |
 
 Seventh card: the bidder's 7th dealt card sets trump. It stays out of their playable hand until trump is revealed.
+
+When single hand is enabled, players may declare after all eight cards are dealt. The declarer leads against the two opponents while their partner sits out. A sweep of all eight tricks earns the stake. As soon as either defender wins a trick, the hand ends and the declarer's side loses the stake. The usual match thresholds apply.
 
 ## AI fairness
 An AI sees only its own cards, the public play and, for the bidder, its own trump. It never reads hidden hands.

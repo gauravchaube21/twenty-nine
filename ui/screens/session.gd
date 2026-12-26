@@ -4,6 +4,7 @@ signal pause_requested
 signal theme_requested(id: String)
 signal done
 signal speed_changed
+signal names_requested
 
 var board: Board3D
 var hud: Hud
@@ -58,6 +59,8 @@ func setup(skin: GameTheme, settings, checkpoint: Callable, seat := 0, ctl_scrip
 	ctl.fast = OS.get_cmdline_user_args().has("--fast")
 	ctl.autoplay = OS.get_cmdline_user_args().has("--auto")   # debug: the human seat plays itself
 	hud.menu_pressed.connect(func(): pause_requested.emit())
+	hud.set_names_hold(not online)
+	hud.names_requested.connect(func(): names_requested.emit())
 	hud.speed_pressed.disconnect(ctl.cycle_speed)
 	board.local_seat = ctl.local_seat
 	hud.speed_pressed.connect(func(): speed_changed.emit())
@@ -74,6 +77,9 @@ func apply_settings() -> void:
 	fx.visible = motion
 	fx_back.visible = motion
 	board.backdrop.set_process(motion)
+	board.backdrop.quiet = not motion
+	if board.backdrop.amb != null:
+		board.backdrop.amb.queue_redraw()
 	if board.backdrop.rain != null:
 		board.backdrop.rain.visible = motion
 	for card in board.all_cards:
@@ -104,6 +110,7 @@ func restore_table() -> void:
 	ctl.restore_last(game.history)
 	ctl.stage = "bidding" if game.phase == "auction" else ("hand" if game.bidder >= 0 and game.phase != "between" else "none")
 	ctl.lead_seat = game.turn() if game.phase == "play" and game.trick.is_empty() else -1
+	ctl.restore_auction(game.auction if game.phase == "auction" else [], game.turn() if game.phase == "auction" else -1)
 
 	var local: int = ctl.local_seat
 	board.new_stock()
@@ -111,9 +118,14 @@ func restore_table() -> void:
 	var hidden_card: Card3D = null
 	if game.mode == "seventh" and not game.revealed and game.indicator != "" and game.bidder != local:
 		board.hands[game.bidder].append(game.indicator)      # an opponent's withheld seventh card sits in their fan until the reveal
+	var sitting := (game.solo + 2) % 4 if game.solo >= 0 else -1      # the partner of a single-hand declarer: the cards stay in the game, not on the table
 	for seat in range(4):
 		for id in board.hands[seat]:
-			take_card(id, seat)
+			var card := take_card(id, seat)
+			if seat == sitting:
+				card.visible = false
+		if seat == sitting:
+			board.hands[seat] = []
 	board.sort_hand(local, false)
 	board.relayout(false)
 	for play in game.trick:
@@ -140,6 +152,10 @@ func restore_table() -> void:
 		hud.set_badge("shown", game.trump_suit, game.mode if game.mode != "suit" and game.mode != "seventh" else "")
 	elif not game.mode.is_empty():
 		hud.set_badge("hidden")
+	ctl.offer_actor = game.turn() if game.phase == "single" else -1
+	ctl._push_offer()
+	hud.set_solo(game.solo, sitting)
+	hud.set_sits_clear(true)
 	ctl._update_roles()
 	ctl._push_hand()
 	hud.set_score(ctl.score, false)

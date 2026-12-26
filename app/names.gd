@@ -78,3 +78,44 @@ static func fit(seat: int, theme: GameTheme, font: Font, size: int, width: float
 		if font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x <= width:
 			return s
 	return nm.substr(0, 1) + "…" + tail
+
+## Cuts `text` to at most `width` pixels at `size`, with an ellipsis, only between user-perceived characters (grapheme clusters).
+static func ellipsize(text: String, font: Font, size: int, width: float) -> String:
+	if font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x <= width:
+		return text
+	var ts := TextServerManager.get_primary_interface()
+	var breaks: PackedInt32Array = ts.string_get_character_breaks(text) if ts != null else PackedInt32Array()
+	var ends: Array[int] = []
+	for b in breaks:
+		ends.append(b)
+	if ends.is_empty():
+		for i in range(1, text.length() + 1):
+			ends.append(i)
+	var best := ""
+	for e in ends:
+		var cand := text.substr(0, e) + "…"
+		if font.get_string_size(cand, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x > width:
+			break
+		best = cand
+	return best if best != "" else "…"
+
+## The name of a seat for a row of the auction (ledger, holder panel, history): [name, suffix, font size].
+## The seat word (" · East") is reserved first when two names coincide or one is "You", and is never cut. The name steps down from
+## `size` to 30 by twos, then it is ellipsized at a grapheme boundary. The three parts are drawn separately, so text of another direction
+## cannot reorder its neighbours.
+static func fit_row(seat: int, theme: GameTheme, font: Font, size: int, width: float) -> Array:
+	var nm := theme.seat_name(seat)
+	var word := unique_suffix(seat, theme)
+	var suffix := "" if word == "" else " · " + word
+	var s := size
+	while true:
+		var room := width - (font.get_string_size(suffix, HORIZONTAL_ALIGNMENT_LEFT, -1, s).x if suffix != "" else 0.0)
+		if font.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, s).x <= room or s <= 30:
+			return [ellipsize(nm, font, s, room), suffix, s]
+		s = maxi(s - 2, 30)
+	return [nm, suffix, s]
+
+## The seat as one short phrase for a button or a bubble: the name, or the direction when the name would be ambiguous.
+static func short_label(seat: int, theme: GameTheme) -> String:
+	var word := unique_suffix(seat, theme)
+	return word if word != "" else theme.seat_name(seat)

@@ -20,7 +20,7 @@ const HOUSE_RULES := {
 	"seventh": ["Seventh card", "The bidder can use their seventh card as secret trump."],
 	"joker": ["Joker", "The bidder can choose to play with no trump."],
 	"reverse": ["Reverse", "After reveal, 7 is high and J is low, with no trump suit."],
-	"single_hand": ["Single hand", "Play without a partner for 3 game points. You need all eight tricks."],
+	"single_hand": ["Single hand", "Play alone against two. You need all eight tricks."],
 	"under_half": ["Under half", "Missing the target by more than half doubles the loss."],
 	"compulsory_ask": ["Must ask for trump", "If you cannot follow suit, you must ask before playing."],
 }
@@ -51,6 +51,10 @@ var busy := false
 var storage_error := false
 var error_label: Label
 var names_sheet: Control
+var home: HomeScreen
+var home_return := ""               # the entry of the home screen that was used last: the focus returns to it
+var fan_cache := {}                 # theme id -> [nine of hearts, jack of spades] for the fan on the home screen
+var exit_failed := false            # saving at exit failed: the question offers Retry or Stay
 var online: Node                    # the screens and the network of "Play with friends" (online/hub.gd), only when Gate.available()
 
 static func theme_folders() -> Array[String]:
@@ -129,6 +133,10 @@ func _input(event: InputEvent) -> void:
 		go_back()
 
 func _process(delta: float) -> void:
+	_watch += delta
+	if _watch >= 0.5:
+		_watch = 0.0
+		check_interface()
 	if not loading_cards.is_empty():
 		idle_time += delta
 		for i in loading_cards.size():
@@ -136,11 +144,45 @@ func _process(delta: float) -> void:
 			if is_instance_valid(c):
 				c.rotation = sin(idle_time * 3.2 + i * 1.1) * 0.22 + (i - 1) * 0.28
 				c.position.y = -absf(sin(idle_time * 3.2 + i * 1.1)) * 34.0
-	if is_instance_valid(idle_cards) and not settings.values.reduced_motion:
-		idle_time += delta
-		idle_cards.position.y = sin(idle_time * 0.7) * 10.0
+	if is_instance_valid(home) and home.is_inside_tree():
+		home.tick(settings.values.reduced_motion)
+
+var _watch := 0.0
+var _repairs := 0
+var _switch_seen := 0.0
+
+## The table's interface must always be there when no menu is open: shown, complete, and the cards not stuck in a switch.
+## Called twice a second and at the end of a theme switch. A switch that failed half way (a script error, a slow phone,
+## the app sent to the background) leaves nothing behind that the player cannot fix: the HUD is built again and shown.
+func check_interface(force := false) -> void:
+	if not is_instance_valid(session) or busy or not routes.is_empty():
+		_switch_seen = 0.0
+		return
+	var hud: Hud = session.hud
+	var board: Board3D = session.board
+	if board.switching:
+		_switch_seen += 0.5
+		if _switch_seen > 12.0:      # a switch takes 1.3 s: something stopped it
+			push_warning("theme switch did not finish, finishing it")
+			board.finish_switch()
+			_switch_seen = 0.0
+	else:
+		_switch_seen = 0.0
+	var broken := not hud.complete or not is_instance_valid(hud.ui) or not hud.btn_menu.is_inside_tree()
+	if broken and _repairs < 5:
+		_repairs += 1
+		push_warning("interface incomplete, building it again (%d)" % _repairs)
+		hud.rebuild(skin)
+		session.apply_settings()
+		session.ctl.refresh_after_switch()
+	if not hud.visible:
+		hud.visible = true
+	session.fx.visible = not settings.values.reduced_motion
+	if force and hud.complete:
+		_repairs = 0
 
 func go_back() -> void:
+	exit_failed = false
 	if is_instance_valid(names_sheet):
 		names_sheet.back()
 		return
@@ -153,12 +195,29 @@ func go_back() -> void:
 		routes.pop_back()
 		draw_screen()
 	elif routes.is_empty():
+		if is_instance_valid(session) and session.hud.close_auction_history():
+			return      # system Back closes the list of all turns first and returns to the bid
 		open_screen("pause")
 	elif is_instance_valid(session):
 		routes.clear()
 		draw_screen()
-	elif OS.get_name() == "Android":
-		get_tree().quit()    # back on the title leaves the app
+	elif can_exit():
+		open_screen("exit")      # back on the title asks once
+
+## The Exit button and the "Exit the game?" question exist in the Android app only (a browser tab is closed by the browser).
+func can_exit() -> bool:
+	return OS.get_name() == "Android" or OS.get_cmdline_user_args().has("--exit-test")
+
+## Leaves the app. Settings are written first; the saved match and the statistics are written whenever they change.
+func exit_game() -> void:
+	if not settings.store():          # the same save path for the button and for the question; if it fails the player decides
+		storage_error = true
+		exit_failed = true
+		if routes.is_empty() or routes.back() != "exit":
+			routes.append("exit")
+		draw_screen()
+		return
+	get_tree().quit()
 
 func open_screen(name: String) -> void:
 	if busy:
@@ -171,7 +230,7 @@ func open_screen(name: String) -> void:
 		busy = false
 	if name == "new":
 		draft_theme = skin.id
-		draft_rules = TwentyNine.default_rules()
+		draft_rules = remembered_rules()
 		draft_level = settings.values.level
 		show_rules = false
 	routes.append(name)
@@ -219,6 +278,14 @@ func draw_screen() -> void:
 	root = Control.new()
 	add_child(root)
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if page == "title":
+		build_home()
+		focus_screen.call_deferred()
+		return
+	if page == "names_table":
+		# Player names opened from the table (a long press on a portrait): the table waits, paused, behind the sheet
+		open_names.call_deferred()
+		return
 
 	if not is_instance_valid(session) or page == "loading":
 		var image := style.picture(skin.backdrop, Vector2.ZERO, true)
@@ -231,22 +298,11 @@ func draw_screen() -> void:
 		shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	var veil := ColorRect.new()
-	veil.color = Color(skin.col("panel").darkened(0.7), 0.42 if page != "title" else 0.70)
+	veil.color = Color(skin.col("panel").darkened(0.7), 0.42)
 	root.add_child(veil)
 	veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	if page == "title":
-		var gradient := Gradient.new()
-		gradient.colors = PackedColorArray([Color(skin.col("panel").darkened(0.7), 0.97), Color(skin.col("panel").darkened(0.65), 0.05)])
-		var strip := GradientTexture2D.new()
-		strip.gradient = gradient
-		strip.fill_to = Vector2(0.85, 0)
-		var fade := style.picture(strip, Vector2.ZERO, true)
-		fade.stretch_mode = TextureRect.STRETCH_SCALE
-		root.add_child(fade)
-		fade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		veil.color.a = 0.22
 
-	if page not in ["title", "loading", "pause"]:
+	if page not in ["loading", "pause"]:
 		backplate = Panel.new()
 		backplate.add_theme_stylebox_override("panel", style.panel(Color(skin.col("panel").darkened(0.35), 0.74), Color(skin.col("acc"), 0.5), 30, 3))
 		backplate.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -255,9 +311,7 @@ func draw_screen() -> void:
 	layout = frame
 	root.add_child(frame)
 	_layout()
-	if page == "title":
-		build_title(frame)
-	elif page == "loading":
+	if page == "loading":
 		# the theme's card back, three of them rocking while the cards are made ready
 		var stage := Control.new()
 		stage.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -281,14 +335,17 @@ func draw_screen() -> void:
 	else:
 		var names := {"new": "New game", "pause": "Paused", "settings": "Settings",
 			"theme": "Table theme", "lesson": "How to play", "stats": "Statistics", "replace": "Start over?",
-			"leave": "Leave the table?"}
+			"leave": "Leave the table?", "exit": "Exit the game?"}
 		var header := style.row()
 		var title_text: String = online.title() if page == "online" and is_instance_valid(online) else String(names.get(page, page))
 		var title := style.label(title_text, 76, true)
 		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		header.add_child(title)
-		var back_text: String = online.back_label() if page == "online" and is_instance_valid(online) else ("Stay" if page == "leave" else ("Resume" if page == "pause" and is_instance_valid(session) and session.online else "Back"))
-		header.add_child(style.button(back_text, go_back))
+		var back_text: String = online.back_label() if page == "online" and is_instance_valid(online) else ("Stay" if page in ["leave", "exit"] else ("Resume" if page == "pause" and is_instance_valid(session) and session.online else "Back"))
+		var back_button := style.button(back_text, go_back)
+		header.add_child(back_button)
+		if page == "exit":
+			first_focus = back_button      # "Exit the game?" opens with Stay focused
 		frame.add_child(header)
 		# The same page drawn again keeps its place (a lobby redraws when somebody joins); a new page or a new message starts at the top.
 		var place := page + ((":" + str(online.page) + ":" + str(online.message)) if page == "online" and is_instance_valid(online) else "")
@@ -314,6 +371,7 @@ func draw_screen() -> void:
 			"replace": build_replace(body)
 			"online": online.build(body)
 			"leave": online.build_leave(body)
+			"exit": build_exit(body)
 	error_label = style.label("Could not write to storage. Changes may be lost when you exit.", 32)
 	error_label.visible = storage_error
 	frame.add_child(error_label)
@@ -338,49 +396,97 @@ func add_button(parent: Control, name: String, action: Callable, primary := fals
 		first_focus = button
 	return button
 
-func build_title(frame: VBoxContainer) -> void:
-	var row := style.row(24)
-	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	frame.add_child(row)
-	var menu := style.column(14)
-	menu.custom_minimum_size.x = 630
-	menu.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.add_child(menu)
-	menu.add_child(style.label("Twenty-Nine", 100, true))
-	var subtitle := style.label("A trick-taking card game", 38)
-	subtitle.add_theme_color_override("font_color", skin.col("fg"))
-	menu.add_child(subtitle)
-	var gap := Control.new()
-	gap.custom_minimum_size.y = 14
-	menu.add_child(gap)
+## The home screen (design/direction_1_4.md): the table's own picture, a wash on the left, then HomeScreen in the safe rectangle.
+func build_home() -> void:
+	var vs := get_viewport().get_visible_rect().size
+	var unit := vs.y / 1080.0
+	var back := Backdrop.new()
+	root.add_child(back)
+	back.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	back.setup(skin, false)                  # the table's picture, bottom centred with the theme's zoom, no ambient effect on home
+	var wash := Gradient.new()
+	wash.offsets = PackedFloat32Array([0.0, 0.38, 0.74, 1.0])
+	wash.colors = PackedColorArray([Color("#030912", 0.93), Color("#030912", 0.72), Color("#030912", 0.14), Color("#030912", 0.14)])
+	var across := GradientTexture2D.new()
+	across.gradient = wash
+	across.fill_from = Vector2(0, 0)
+	across.fill_to = Vector2(1, 0)
+	across.width = 512
+	across.height = 4
+	var wash_rect := TextureRect.new()
+	wash_rect.texture = across
+	wash_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	wash_rect.stretch_mode = TextureRect.STRETCH_SCALE
+	wash_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(wash_rect)
+	wash_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var foot := Gradient.new()
+	foot.offsets = PackedFloat32Array([0.0, 670.0 / 1080.0, 1.0])
+	foot.colors = PackedColorArray([Color("#02070D", 0.0), Color("#02070D", 0.0), Color("#02070D", 0.7)])
+	var down := GradientTexture2D.new()
+	down.gradient = foot
+	down.fill_from = Vector2(0, 0)
+	down.fill_to = Vector2(0, 1)
+	down.width = 4
+	down.height = 512
+	var foot_rect := TextureRect.new()
+	foot_rect.texture = down
+	foot_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	foot_rect.stretch_mode = TextureRect.STRETCH_SCALE
+	foot_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(foot_rect)
+	foot_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var primary := {"id": "continue", "label": "Continue", "icon": "play"} if not saved.is_empty() else {"id": "new", "label": "New game", "icon": "play"}
+	var friends := {"id": "friends", "label": "Play with friends", "icon": "friends"} if Gate.available() else {}
+	var lower: Array = []
 	if not saved.is_empty():
-		add_button(menu, "Continue", start_saved, true)
-	add_button(menu, "New game", open_screen.bind("new"), saved.is_empty())
-	add_button(menu, "How to play", open_screen.bind("lesson"))
-	add_button(menu, "Statistics", open_screen.bind("stats"))
-	add_button(menu, "Settings", open_screen.bind("settings"))
-	if Gate.available():
-		add_button(menu, "Play with friends", open_online)
+		lower.append({"id": "new", "label": "New game", "icon": "new"})
+	lower.append({"id": "lesson", "label": "How to play", "icon": "lesson"})
+	lower.append({"id": "stats", "label": "Statistics", "icon": "stats"})
+	lower.append({"id": "settings", "label": "Settings", "icon": "settings"})
+	if can_exit():
+		lower.append({"id": "exit", "label": "Exit", "icon": "exit"})
+	home = HomeScreen.new()
+	root.add_child(home)
+	home.setup(skin, SafeArea.rect(get_viewport(), get_window()), unit, primary, friends, lower, fan_faces(), storage_error)
+	home.chosen.connect(home_chosen)
+	error_label = home.error_label
+	first_focus = home.buttons.get(home_return, home.primary)
+	if not is_instance_valid(first_focus):
+		first_focus = home.primary
 
-	var art := Control.new()
-	art.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_child(art)
-	idle_cards = Control.new()
-	idle_cards.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	art.add_child(idle_cards)
-	idle_cards.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	for i in range(3):
-		var face := style.picture(skin.back_tex, Vector2(230, 336))
-		idle_cards.add_child(face)
-		face.set_anchors_preset(Control.PRESET_CENTER)
-		var offset := Vector2((i - 1) * 125 - 115, -168 + abs(i - 1) * 23)
-		face.set_offset(SIDE_LEFT, offset.x)
-		face.set_offset(SIDE_TOP, offset.y)
-		face.set_offset(SIDE_RIGHT, offset.x + 230)
-		face.set_offset(SIDE_BOTTOM, offset.y + 336)
-		face.pivot_offset = Vector2(115, 270)
-		face.rotation_degrees = [-17, 0, 17][i]
+## An entry of the home screen was activated. The entry is remembered: coming back to the home screen puts the focus on it again.
+func home_chosen(id: String) -> void:
+	home_return = id
+	match id:
+		"continue":
+			start_saved()
+		"new":
+			open_screen("new")
+		"friends":
+			open_online()
+		"exit":
+			exit_game()
+		_:
+			open_screen(id)
+
+## The nine of hearts and the jack of spades of the active theme for the fan on the home screen (baked faces, decoded once).
+func fan_faces() -> Array:
+	if fan_cache.has(skin.id):
+		return fan_cache[skin.id]
+	var out: Array = []
+	for id in ["9h", "Js"]:
+		var img: Image = FaceBank._decode(skin.dir + "faces/%s.face" % id)
+		if img == null:
+			out.append(null)
+			continue
+		img.convert(Image.FORMAT_RGB8)
+		if GameTheme.low_memory():
+			img.shrink_x2()
+		img.generate_mipmaps()
+		out.append(ImageTexture.create_from_image(img))
+	fan_cache[skin.id] = out
+	return out
 
 func build_new(body: VBoxContainer) -> void:
 	if not show_rules:
@@ -425,6 +531,9 @@ func build_new(body: VBoxContainer) -> void:
 
 	var controls := style.row()
 	body.add_child(controls)
+	var names_button := add_button(controls, "Player names", open_names)
+	names_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	names_button.accessibility_name = "Player names"
 	var toggle := add_button(controls, "Hide house rules" if show_rules else "House rules", func():
 		show_rules = not show_rules
 		draw_screen())
@@ -444,18 +553,87 @@ func build_new(body: VBoxContainer) -> void:
 		grid.add_theme_constant_override("v_separation", 12)
 		body.add_child(grid)
 		for key in HOUSE_RULES:
-			var rule: Array = HOUSE_RULES[key]
-			var contents := style.column(2)
-			var hint := style.label(rule[1], 34)
-			hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			var action := add_button(contents, "", func(): draft_rules[key] = not draft_rules[key])
-			action.alignment = HORIZONTAL_ALIGNMENT_LEFT
-			action.text = "%s  ·  %s" % [rule[0], "On" if draft_rules[key] else "Off"]
-			action.pressed.connect(func(): action.text = "%s  ·  %s" % [rule[0], "On" if draft_rules[key] else "Off"])
-			contents.add_child(hint)
-			var cell := style.block(contents)
-			cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			grid.add_child(cell)
+			grid.add_child(rule_cell(key, func(): return draft_rules, func(r: Dictionary): draft_rules = r))
+
+## The stake choices of the Single hand rule, in the order of the control: off (0), 3 or 6 game points.
+const SINGLE_CHOICES := [0, 3, 6]
+
+## House rules with the stake of the single hand (6 unless the player chose 3): what New game and the lobby start from.
+static func default_house_rules() -> Dictionary:
+	var rules := TwentyNine.default_rules()
+	rules["single_points"] = TwentyNine.DEFAULT_SINGLE_POINTS
+	return rules
+
+## 0 = single hand off, else its stake (a missing or odd value reads as the default 6).
+static func single_choice(rules: Dictionary) -> int:
+	if not bool(rules.get("single_hand", false)):
+		return 0
+	var points: Variant = rules.get("single_points", TwentyNine.DEFAULT_SINGLE_POINTS)
+	return 3 if (points is int or points is float) and int(points) == 3 else 6
+
+static func single_help(rules: Dictionary) -> String:
+	var stake := single_choice(rules)
+	if stake == 0:
+		return "Off. When on, a player who thinks they can win all eight tricks alone may say so after the deal: the partner sits out and there is no trump. You choose the stake, 3 or 6 game points."
+	return "After the deal a player may play alone, with no trump and the partner sitting out. Win all eight tricks and score %d game points; lose a single trick and lose %d." % [stake, stake]
+
+## One house rule as a cell of a rules page (New game and the lobby): a switch, and for Single hand a choice of Off, 3 or 6 points.
+## `get_rules` returns the rules now; `set_rules` receives the changed copy. `editable` false shows them without letting them change.
+func rule_cell(key: String, get_rules: Callable, set_rules: Callable, editable := true) -> Control:
+	var rule: Array = HOUSE_RULES[key]
+	var contents := style.column(6)
+	var hint := style.label(rule[1], 34)
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	if key == "single_hand":
+		var current: Dictionary = get_rules.call()
+		hint.text = single_help(current)
+		contents.add_child(style.label(rule[0], 40, true))
+		var choices := style.row(10)
+		var group := ButtonGroup.new()
+		for stake: int in SINGLE_CHOICES:
+			var label := "Off" if stake == 0 else "%d points" % stake
+			var button := add_button(choices, label, Callable())
+			button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			button.toggle_mode = true
+			button.button_group = group
+			button.disabled = not editable
+			button.accessibility_name = "Single hand, " + label
+			button.add_theme_stylebox_override("pressed", style.panel(skin.col("panel").lightened(0.13), skin.col("acc"), 20, 4))
+			button.set_pressed_no_signal(stake == single_choice(current))
+			button.pressed.connect(func():
+				var changed: Dictionary = (get_rules.call() as Dictionary).duplicate()
+				changed["single_hand"] = stake != 0
+				if stake != 0:
+					changed["single_points"] = stake
+				elif not changed.has("single_points"):
+					changed["single_points"] = TwentyNine.DEFAULT_SINGLE_POINTS
+				set_rules.call(changed)
+				hint.text = single_help(changed))
+		contents.add_child(choices)
+		contents.add_child(hint)
+	else:
+		var action := add_button(contents, "", Callable())
+		action.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		action.disabled = not editable
+		var show := func(): action.text = "%s  ·  %s" % [rule[0], "On" if (get_rules.call() as Dictionary).get(key, false) else "Off"]
+		show.call()
+		action.pressed.connect(func():
+			var changed: Dictionary = (get_rules.call() as Dictionary).duplicate()
+			changed[key] = not bool(changed.get(key, false))
+			set_rules.call(changed)
+			show.call())
+		contents.add_child(hint)
+	var cell := style.block(contents)
+	cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return cell
+
+func build_exit(body: VBoxContainer) -> void:
+	if exit_failed:
+		body.add_child(style.label("Your settings could not be saved.", 41))
+		add_button(body, "Retry", exit_game, true)
+		return
+	body.add_child(style.label("Your match and your settings are saved.", 41))
+	add_button(body, "Exit", exit_game, true)
 
 func build_replace(body: VBoxContainer) -> void:
 	body.add_child(style.label("Starting a new game replaces your saved match.", 41))
@@ -514,6 +692,13 @@ func build_settings(body: VBoxContainer) -> void:
 		sent.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		body.add_child(sent)
 
+## Offline tables only: the table is paused and Player names opens over it.
+func open_table_names() -> void:
+	if busy or not is_instance_valid(session) or session.online or not routes.is_empty():
+		return
+	routes.append("names_table")
+	draw_screen()
+
 func open_names() -> void:
 	if is_instance_valid(names_sheet):
 		return
@@ -521,6 +706,8 @@ func open_names() -> void:
 	names_sheet = sheet
 	sheet.open(skin, style, settings.values.reduced_motion, root)
 	sheet.closed.connect(func(saved: bool):
+		if not routes.is_empty() and routes.back() == "names_table":
+			routes.pop_back()
 		if saved:
 			persist_settings()
 			if is_instance_valid(session):
@@ -672,9 +859,24 @@ func checkpoint(events: Array) -> void:
 func start_saved() -> void:
 	await start_table(saved.theme, int(saved.level), saved.rules, saved)
 
+## The house rules of the last game that was started from New game (a key that is missing or damaged keeps its default).
+func remembered_rules() -> Dictionary:
+	var rules := default_house_rules()
+	var kept: Variant = settings.values.get("rules", {})
+	if kept is Dictionary:
+		for key in rules:
+			if key == "single_points":
+				var stake: Variant = kept.get(key)
+				if (stake is int or stake is float) and int(stake) in [3, 6] and float(stake) == int(stake):
+					rules[key] = int(stake)
+			elif kept.get(key) is bool:
+				rules[key] = kept[key]
+	return rules
+
 func start_new() -> void:
 	settings.values.theme = draft_theme
 	settings.values.level = draft_level
+	settings.values.rules = draft_rules.duplicate()
 	persist_settings()
 	await start_table(draft_theme, draft_level, draft_rules)
 
@@ -691,6 +893,7 @@ func start_table(id: String, level: int, rules: Dictionary, snapshot := {}) -> v
 	session.setup(skin, settings, checkpoint)
 	session.ctl.level = level
 	session.pause_requested.connect(open_screen.bind("pause"))
+	session.names_requested.connect(open_table_names)
 	session.theme_requested.connect(select_theme)
 	session.done.connect(finish_match)
 	session.speed_changed.connect(func():
@@ -713,6 +916,11 @@ func select_theme(id: String) -> void:
 		go_back()
 		return
 	if busy:
+		return
+	if is_instance_valid(session) and session.board.switching:      # the cards are still turning over: one switch at a time
+		routes.clear()
+		draw_screen()
+		session.hud.show_toast("One moment…", 1.2)
 		return
 	var t0 := Time.get_ticks_msec()
 	busy = true
@@ -739,6 +947,7 @@ func select_theme(id: String) -> void:
 		if OS.get_cmdline_user_args().has("--timing"):
 			print("TIMING switch_theme ", id, " ready after ", Time.get_ticks_msec() - t0, " ms")
 		await session.switch_theme(nt)
+		check_interface(true)          # whatever the switch left undone, the interface is complete again
 	else:
 		go_back()
 

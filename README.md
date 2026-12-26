@@ -9,10 +9,14 @@ The Indian trick-taking card game **29** for Android: four players, two teams, a
 ## What it offers
 - One to four people; AI players with four levels (Easy, Medium, Hard, Expert) fill the empty seats. The AI never sees hidden cards.
 - Play with friends nearby, on the same Wi-Fi or one phone's hotspot, without internet. Or over the internet, from anywhere.
-- Five themes with their own cards, music and animations. Switch at any time, also in the middle of a hand.
-- A short interactive lesson for beginners, house rules, statistics, and a saved game you can continue in the middle of a hand.
+- Six themes with their own cards, music and animations. Switch at any time, also in the middle of a hand.
+- A short interactive lesson for beginners, house rules (also single hand for 3 or 6 points), statistics, and a saved game you can continue in the middle of a hand.
 
-![The five themes](docs/pictures/themes.jpg)
+![The home screen](docs/pictures/home.jpg)
+
+![Bidding: who is in front, partner or opponent](docs/pictures/bidding.jpg)
+
+![Five of the themes](docs/pictures/themes.jpg)
 
 ## Install
 1. Open the download page on your phone and tap the `.apk` file.

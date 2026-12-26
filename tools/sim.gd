@@ -4,6 +4,7 @@ const Game = preload("res://core/game.gd")
 const AI = preload("res://core/ai.gd")
 const RANKS := ["7", "8", "Q", "K", "10", "A", "9", "J"]
 const PIPS := [0, 0, 0, 0, 1, 1, 2, 3]
+const LEVELS := ["Easy", "Medium", "Hard", "Expert"]
 
 var failed := false
 var expert_moves := 0
@@ -23,28 +24,35 @@ var scored := 0
 
 func _initialize() -> void:
 	var matches := 20
+	var single_deals := 0
 	var args := OS.get_cmdline_user_args()
 	while not args.is_empty():
 		var option: String = args[0]
 		args.remove_at(0)
 		if option == "--ladder-only":
 			ladder_only = true
-		elif option in ["--matches", "--seed"] and not args.is_empty() and args[0].is_valid_int():
+		elif option in ["--matches", "--seed", "--single-deals"] and not args.is_empty() and args[0].is_valid_int():
 			var value := int(args[0])
 			if option == "--seed":
 				first_seed = value
-			elif value > 0:
-				matches = value
-			else:
+			elif value <= 0:
 				_usage()
 				return
+			elif option == "--matches":
+				matches = value
+			else:
+				single_deals = value
 			args.remove_at(0)
 		else:
 			_usage()
 			return
 	if not ladder_only:
 		_rule_cases()
-	var names := ["Easy", "Medium", "Hard", "Expert"]
+	if single_deals > 0:
+		if not failed:
+			_single_benchmark(single_deals)
+		quit(1 if failed else 0)
+		return
 	print("First seed %d, stride 55103, two matches per seed" % first_seed)
 	for high in range(1, 4):
 		contracts.clear()
@@ -60,12 +68,12 @@ func _initialize() -> void:
 				return
 			wins += int(_match(high, i))
 		print("%s vs %s: %d / %d (%.1f%%)" % [
-			names[high], names[high - 1], wins, matches, 100.0 * wins / matches,
+			LEVELS[high], LEVELS[high - 1], wins, matches, 100.0 * wins / matches,
 		])
 		for level in [high - 1, high]:
-			print("  %s contracts: %s" % [names[level], _bid_report(contracts.get(level, {}))])
-			print("  %s by trump: %s" % [names[level], _bid_report(trump_results.get(level, {}))])
-			print("  %s by stake: %s" % [names[level], _bid_report(stakes.get(level, {}))])
+			print("  %s contracts: %s" % [LEVELS[level], _bid_report(contracts.get(level, {}))])
+			print("  %s by trump: %s" % [LEVELS[level], _bid_report(trump_results.get(level, {}))])
+			print("  %s by stake: %s" % [LEVELS[level], _bid_report(stakes.get(level, {}))])
 		print("  Table: %d / %d made (%.1f%%), redeals %s" % [
 			made, scored, 100.0 * made / maxi(1, scored), redeals,
 		])
@@ -78,7 +86,7 @@ func _initialize() -> void:
 
 
 func _usage() -> void:
-	printerr("Usage: godot --headless --path . -s tools/sim.gd -- [--ladder-only] [--matches N] [--seed N]")
+	printerr("Usage: godot --headless --path . -s tools/sim.gd -- [--ladder-only] [--matches N | --single-deals N] [--seed N]")
 	quit(2)
 
 
@@ -212,19 +220,72 @@ func _settings(pair: int) -> Dictionary:
 	for i in range(keys.size()):
 		if mask & (1 << i):
 			rules[keys[i]] = not rules[keys[i]]
+	rules["single_points"] = 3 if pair % 2 == 0 else 6
 	return rules
+
+
+func _single_benchmark(deals: int) -> void:
+	context = "single-hand benchmark"
+	var offers := 0
+	var declarations := [0, 0, 0, 0]
+	var sweeps := [0, 0, 0, 0]
+	var scores := [[0, 0], [1, 4], [-3, 0], [-1, -3]]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = first_seed + 22_175
+	var game := Game.new()
+	for i in range(deals):
+		game.start_match({
+			"double": false, "single_hand": true, "single_points": 3 if i % 2 == 0 else 6,
+		}, first_seed + i)
+		game.score = scores[(i / 2) % scores.size()].duplicate()
+		var bidder := game.turn()
+		game.act(bidder, {"type": "bid", "value": 16})
+		while game.phase == "auction":
+			game.act(game.turn(), {"type": "pass"})
+		game.act(bidder, {"type": "trump", "mode": "seventh"})
+		while game.phase == "single":
+			var seat := game.turn()
+			var offer := game.view(seat)
+			var legal := game.legal(seat)
+			offers += 1
+			for level in range(LEVELS.size()):
+				var choice := AI.choose(offer, legal, level, rng)
+				if choice.type != "single":
+					continue
+				declarations[level] += 1
+				var solo := Game.from_dict(game.to_dict())
+				solo.act(seat, choice)
+				while solo.turn() >= 0:
+					var player := solo.turn()
+					var plays := solo.legal(player)
+					var move := AI.choose(solo.view(player), plays, level, rng)
+					_check(move in plays, "single-hand AI chose an illegal action")
+					if failed:
+						return
+					solo.act(player, move)
+				sweeps[level] += int(solo.wins[seat % 2] == 8)
+			game.act(seat, {"type": "skip"})
+	print("Single hand: %d offers per level across %d deals, seed %d, both stakes" % [offers, deals, first_seed])
+	for level in range(LEVELS.size()):
+		print("  %s declared %d (%.4f%%); swept %d/%d (%.1f%%)" % [
+			LEVELS[level], declarations[level], 100.0 * declarations[level] / maxi(1, offers),
+			sweeps[level], declarations[level], 100.0 * sweeps[level] / maxi(1, declarations[level]),
+		])
 
 
 func _new_audit() -> Dictionary:
 	return {
 		"dealt": {}, "played": {}, "trick": [], "tricks": 0, "points": [0, 0],
 		"revealed": false, "mode": "", "suit": "", "solo": -1, "dealer": -1,
-		"deal_counts": [0, 0], "bidder": -1, "seventh": "",
+		"deal_counts": [0, 0], "bidder": -1, "seventh": "", "solo_stopped": false,
 	}
 
 
 func _observe(audit: Dictionary, events: Array, settings: Dictionary) -> void:
 	for event: Dictionary in events:
+		if audit.solo_stopped:
+			_check(event.type == "hand_end", "single hand did not end immediately after the defender won")
+			audit.solo_stopped = false
 		match event.type:
 			"hand_start":
 				audit.dealer = event.dealer
@@ -290,6 +351,7 @@ func _observe(audit: Dictionary, events: Array, settings: Dictionary) -> void:
 							best = strength
 							winner_seat = play.seat
 				_check(event.points == value and event.seat == winner_seat, "wrong trick winner or points")
+				audit.solo_stopped = audit.solo >= 0 and winner_seat != audit.solo
 				audit.points[event.seat % 2] += value
 				audit.last_winner = event.seat
 				audit.trick = []
@@ -302,11 +364,20 @@ func _observe(audit: Dictionary, events: Array, settings: Dictionary) -> void:
 					_check(total == (29 if settings.last_trick else 28), "full hand points did not add up")
 					_check(audit.played.size() == expected_size * 8, "wrong number of unique played cards")
 			"hand_end":
-				_check(audit.tricks == 8 and audit.points == event.points, "hand result points are incorrect")
+				_check(audit.points == event.points, "hand result points are incorrect")
 				_check(audit.solo >= 0 or audit.revealed, "an unrevealed hand scored")
+				if audit.solo >= 0:
+					var swept: bool = audit.last_winner == audit.solo
+					var stake: int = settings.get("single_points", Game.DEFAULT_SINGLE_POINTS)
+					_check(audit.tricks <= 8 and (not swept or audit.tricks == 8)
+						and event.made == swept and event.delta == (stake if swept else -stake),
+						"single hand ended with the wrong result or stake")
+				else:
+					_check(audit.tricks == 8, "regular hand scored before eight tricks")
 				_hit("scored_hand")
 			"redeal":
 				_hit("redeal_" + event.reason)
+	_check(not audit.solo_stopped, "single hand result was missing from the final play's events")
 
 
 func _views(game: Game, audit: Dictionary) -> void:
@@ -441,16 +512,6 @@ func _rule_cases() -> void:
 	pair = game.act(0, {"type": "marriage"})
 	_check(pair.size() == 1 and pair[0].target == 28, "defender marriage missed the upper clamp")
 
-	game = Game.from_dict({
-		"phase": "single", "actor": 1, "bidder": 0, "mode": "seventh", "indicator": "7d",
-		"trump_suit": "d", "hands": [[], ["Js"], [], ["Jd"]],
-	})
-	var solo_events := game.act(1, {"type": "single"})
-	_check(solo_events[0].type == "single" and game.turn() == 1 and game.stake == 3
-		and game.hands[0] == ["7d"] and game.trump_suit == "", "single hand did not supersede trump")
-	game.act(1, {"type": "play", "card": "Js"})
-	_check(game.turn() == 2, "single-hand order after declarer is incorrect")
-
 	state = {
 		"phase": "play", "actor": 3, "bidder": 1, "bid": 29, "target": 29, "stake": 4,
 		"mode": "joker", "indicator": "joker", "hands": [[], [], [], ["Jd"]],
@@ -470,15 +531,68 @@ func _rule_cases() -> void:
 	_check(scored[2].points == [15, 14] and scored[2].delta == -8
 		and scored[3] == {"type": "match_end", "winner": 0}, "under-half penalty or match threshold was wrong")
 
-	state.merge({
-		"actor": 3, "solo": 3, "stake": 3, "mode": "single", "indicator": "",
-		"trick": [{"seat": 2, "card": "7d"}, {"seat": 0, "card": "9d"}],
-		"points": [0, 10], "wins": [0, 7],
-	}, true)
-	game = Game.from_dict(state)
-	scored = game.act(3, {"type": "play", "card": "Jd"})
-	_check(scored[2].made and scored[2].delta == 3, "single sweep did not score three points")
-	state.wins = [1, 6]
-	game = Game.from_dict(state)
-	scored = game.act(3, {"type": "play", "card": "Jd"})
-	_check(not scored[2].made and scored[2].delta == -3, "failed single sweep was not a three-point loss")
+	_single_cases()
+
+
+func _single_cases() -> void:
+	var game := Game.new()
+	game.start_match({}, 17)
+	_check(not game.rules.single_hand and typeof(game.rules.single_points) == TYPE_INT
+		and game.rules.single_points == 6, "wrong defaults for single hand")
+	for stake in [3, 6]:
+		game.start_match({"single_hand": true, "single_points": stake, "under_half": true}, 17)
+		var state := game.to_dict()
+		state.merge({
+			"phase": "single", "actor": 1, "bidder": 0, "mode": "seventh", "indicator": "7d",
+			"trump_suit": "d", "stake": 4,
+			"hands": [
+				["Ks", "Qs", "Kh", "Qh", "Jd", "9d", "10d"],
+				["Js", "9s", "As", "10s", "Jh", "9h", "Ah", "10h"],
+				["8s", "7s", "8h", "7h", "Jc", "9c", "Ac", "10c"],
+				["Ad", "Kd", "Qd", "8d", "Kc", "Qc", "8c", "7c"],
+			],
+		}, true)
+		for sweep in [true, false]:
+			var saved: Dictionary = JSON.parse_string(JSON.stringify(state))
+			if not sweep:
+				saved.hands[0][1] = "9s"
+				saved.hands[1][1] = "Qs"
+			game = Game.from_dict(saved)
+			_check(typeof(game.view(1).rules.single_points) == TYPE_INT
+				and game.view(1).rules.single_points == stake, "save or view changed the single-hand stake")
+			var declared := game.act(1, {"type": "single"})
+			_check(declared[0].type == "single" and game.turn() == 1 and game.stake == stake
+				and "7d" in game.hands[0] and game.trump_suit == "", "single hand did not supersede trump and doubling")
+			var lead := {"type": "play", "card": "Js" if sweep else "Qs"}
+			game.act(1, lead)
+			_check(game.turn() == 2, "single-hand order after declarer is incorrect")
+			game.act(2, game.legal(2)[0])
+			_check(game.turn() == 0, "single-hand order did not skip the declarer's partner")
+			var events := game.act(0, game.legal(0)[0])
+			while game.turn() >= 0:
+				var seat := game.turn()
+				events = game.act(seat, game.legal(seat)[0])
+			var delta: int = stake if sweep else -stake
+			_check(events.size() == (4 if stake == 6 else 3) and events[1].type == "trick_won"
+				and events[2].type == "hand_end" and events[2].made == sweep
+				and events[2].delta == delta and events[2].points == game.points
+				and game.history.size() == (8 if sweep else 1) and game.hands[3].size() == 8
+				and game.score == [0, delta], "single hand settled with the wrong timing or score")
+			if failed:
+				return
+			if stake == 6:
+				_check(events[3] == {"type": "match_end", "winner": int(sweep)},
+					"six-point single hand did not end the match")
+			elif not sweep:
+				var legacy := game.to_dict()
+				legacy.merge({"phase": "play", "actor": 0, "score": [0, 0]}, true)
+				legacy.rules.erase("single_points")
+				var resumed := Game.from_dict(legacy)
+				var endings := resumed.act(0, resumed.legal(0)[0])
+				_check(endings.size() == 1 and endings[0] == events[2] and resumed.history == game.history,
+					"resuming after an old single-hand loss changed the recorded tricks or result")
+			_hit("single_%d_%s" % [stake, "sweep" if sweep else "stopped"])
+		state.rules.erase("single_points")
+		game = Game.from_dict(state)
+		game.act(1, {"type": "single"})
+		_check(game.rules.single_points == 3 and game.stake == 3, "legacy save did not retain the three-point rule")

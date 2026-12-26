@@ -23,9 +23,13 @@ static func choose(view: Dictionary, legal: Array, level: int, rng: RandomNumber
 		"trump":
 			return _pick_trump(view, legal, level)
 		"single":
-			return legal[1] if _can_sweep(view) else legal[0]
+			var limit := HARD_LIMIT_MS if level == 2 else EXPERT_LIMIT_MS
+			var deadline := started + int(minf(limit, budget_ms) * 1000.0)
+			return legal[1] if _can_sweep(view, level, rng, deadline) else legal[0]
 		"double", "redouble":
 			return _wager(view, legal, level)
+	if view.solo >= 0:
+		return _single_play(view, legal)
 	for action: Dictionary in legal:
 		if action.type == "marriage":
 			var bidding_side: bool = view.seat % 2 == view.bidder % 2
@@ -165,17 +169,142 @@ static func _pick_trump(v: Dictionary, actions: Array, level: int) -> Dictionary
 	return best
 
 
-static func _can_sweep(v: Dictionary) -> bool:
-	# A cashable run in each suit is sufficient if no suit has an opponent's stopper.
+static func _can_sweep(v: Dictionary, level: int, rng: RandomNumberGenerator, deadline: int) -> bool:
 	var hand: Array = v.hand.duplicate()
 	if v.trump.get("mode") == "seventh" and v.trump.get("card", "") != "":
 		hand.append(v.trump.card)
+	var broken_runs := {}
+	for suit: String in Game.SUITS:
+		var ranks: Array[int] = []
+		for rank in range(7, -1, -1):
+			if Game.RANKS[rank] + suit in hand:
+				ranks.append(rank)
+		if ranks.is_empty():
+			continue
+		# A missing jack can stop the first lead unless it sits out with the partner.
+		if ranks[0] != 7:
+			return false
+		if ranks.back() != 8 - ranks.size():
+			broken_runs[suit] = ranks
+	if broken_runs.is_empty():
+		return true
+	if level < 2:
+		return false
+
+	var required := 0.90
+	if v.rules.single_points == 6:
+		var side: int = v.seat % 2
+		if v.score[side] <= 0:
+			required += 0.05 # A loss ends the match.
+		if v.score[side] >= 0 and v.score[side] < v.score[1 - side]:
+			required -= 0.05 # A sweep clinches a match we are trailing.
+	var samples := 24 if level == 2 else 64
+	var allowed_losses := samples - ceili(samples * required)
+	var available := Game.deck()
 	for card: String in hand:
-		var suit := Game.suit_of(card)
-		for rank in range(Game.rank_of(card) + 1, 8):
-			if Game.RANKS[rank] + suit not in hand:
+		available.erase(card)
+	var completed := 0
+	var losses := 0
+	for _attempt in range(samples * 2):
+		if Time.get_ticks_usec() >= deadline:
+			return false
+		_shuffle(available, rng)
+		var first := available.slice(0, 8)
+		var second := available.slice(8, 16)
+		var sitting_out := available.slice(16)
+		if Game.deal_rejection(first) != "" or Game.deal_rejection(second) != "" \
+				or Game.deal_rejection(sitting_out) != "":
+			continue
+		completed += 1
+		if _has_stopper(first, broken_runs) or _has_stopper(second, broken_runs):
+			losses += 1
+			if losses > allowed_losses:
 				return false
-	return true
+		if completed == samples:
+			return true
+	return false
+
+
+static func _has_stopper(defender: Array, broken_runs: Dictionary) -> bool:
+	# Test descending leads against a defender who keeps their highest card
+	# until it can win. Ignore any discards that could shorten their holding.
+	for suit: String in broken_runs:
+		var cards := Game._in_suit(defender, suit)
+		if cards.is_empty():
+			continue
+		var leads: Array = broken_runs[suit]
+		var lowest_lead: int = leads[mini(cards.size(), leads.size()) - 1]
+		for card: String in cards:
+			if Game.rank_of(card) > lowest_lead:
+				return true
+	return false
+
+
+static func _single_play(v: Dictionary, actions: Array) -> Dictionary:
+	var best: Dictionary = actions[0]
+	var best_value := -INF
+	var acting_solo: bool = v.seat == v.solo
+	var led := "" if v.trick.is_empty() else Game.suit_of(v.trick[0].card)
+	if not acting_solo and Game.suit_of(best.card) == led:
+		var lead_rank := Game.rank_of(v.trick[0].card)
+		for action: Dictionary in actions:
+			var rank := Game.rank_of(action.card)
+			# One winning card is enough. Otherwise keep the highest follower.
+			var value := (8 if rank > lead_rank else 0) - rank
+			if value > best_value:
+				best = action
+				best_value = value
+		return best
+
+	var seen := _seen(v)
+	var unknown: Array = []
+	for card: String in Game.deck():
+		if not seen.has(card):
+			unknown.append(card)
+	for suit: String in Game.SUITS:
+		var held := Game._in_suit(v.hand, suit)
+		if held.is_empty():
+			continue
+		var unseen := Game._in_suit(unknown, suit)
+		if acting_solo:
+			held.sort_custom(func(a: String, b: String) -> bool: return Game.rank_of(a) > Game.rank_of(b))
+			var left: int = (v.solo + 1) % 4
+			var right: int = (v.solo + 3) % 4
+			if suit in v.voids[left] and suit in v.voids[right]:
+				unseen.clear()
+			var safe_rank := -1 if unseen.is_empty() else Game.rank_of(unseen.back())
+			var top := Game.rank_of(held[0])
+			var value := 0.0
+			for card: String in held:
+				if Game.rank_of(card) > safe_rank:
+					value += 8.0
+			for card: String in unseen:
+				if Game.rank_of(card) > top:
+					value -= 1.0
+			if value > best_value:
+				best = {"type": "play", "card": held[0]}
+				best_value = value
+		else:
+			var before := _stopper_value(held, unseen)
+			for card: String in held:
+				var remaining := held.duplicate()
+				remaining.erase(card)
+				var value := _stopper_value(remaining, unseen) - before - Game.rank_of(card) * 0.01
+				if value > best_value:
+					best = {"type": "play", "card": card}
+					best_value = value
+	return best
+
+
+static func _stopper_value(held: Array, unseen: Array) -> float:
+	var high := -1
+	for card: String in held:
+		high = maxi(high, Game.rank_of(card))
+	var lower := 0
+	for card: String in unseen:
+		lower += int(Game.rank_of(card) < high)
+	# Length keeps the high card from being forced out on an earlier lead.
+	return float(lower * held.size()) / (1 + unseen.size() - lower)
 
 
 static func _wager(v: Dictionary, actions: Array, level: int) -> Dictionary:
@@ -776,12 +905,7 @@ static func _sample(v: Dictionary, rng: RandomNumberGenerator, available: Array,
 		var original: Array = hands[player] + played[player]
 		if mode == "seventh" and not v.trump.revealed and player == bidder:
 			original.append(indicator)
-		var pips := 0
-		var jacks := 0
-		for card: String in original:
-			pips += Game.card_points(card)
-			jacks += int(Game.rank_of(card) == 7)
-		if original.size() != 8 or pips == 0 or jacks == 4:
+		if original.size() != 8 or Game.deal_rejection(original) != "":
 			return {}
 		full.append(original)
 	if mode == "":

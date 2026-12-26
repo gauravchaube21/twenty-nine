@@ -116,6 +116,13 @@ func _ready() -> void:
 # --- opening a table ----------------------------------------------------------------------------------
 
 ## Returns "" or a message for the player.
+## The rules a new table starts with: the engine's switches and the stake of the single hand (6 game points unless the owner picks 3).
+static func _default_rules() -> Dictionary:
+	var rules := TwentyNine.default_rules()
+	rules["single_points"] = TwentyNine.DEFAULT_SINGLE_POINTS
+	return rules
+
+
 func open_table(level := 1, seconds := 45, rules := {}) -> String:
 	shutdown(false)
 	network = local_network()
@@ -134,7 +141,7 @@ func open_table(level := 1, seconds := 45, rules := {}) -> String:
 	state = "connecting"
 	code = Net.join_code(network.address, tcp.port)
 	_endpoint = {"address": network.address, "port": tcp.port}
-	settings_kept = {"name": _table_name(), "bot": level, "seconds": seconds, "rules": rules if not rules.is_empty() else TwentyNine.default_rules()}
+	settings_kept = {"name": _table_name(), "bot": level, "seconds": seconds, "rules": rules if not rules.is_empty() else _default_rules()}
 	guest.join(link, my_name, seat_wish)
 	var err := host.advertise(network.broadcast)
 	if err != OK:
@@ -166,7 +173,7 @@ func open_internet(level := 1, seconds := 45, rules := {}) -> String:
 	state = "connecting"
 	code = ""
 	_endpoint = {}
-	settings_kept = {"name": _table_name(), "bot": level, "seconds": seconds, "rules": rules if not rules.is_empty() else TwentyNine.default_rules()}
+	settings_kept = {"name": _table_name(), "bot": level, "seconds": seconds, "rules": rules if not rules.is_empty() else _default_rules()}
 	support.keep_screen_on(true)
 	return ""
 
@@ -644,7 +651,7 @@ func rematch(auto_start: bool, previous: Dictionary, wish: int, was_owner: bool)
 	var was_internet := kind == "internet"
 	shutdown(true)
 	settings_kept = {"name": String(kept.get("name", "Twenty-Nine")), "bot": int(kept.get("bot", 1)), "seconds": int(kept.get("seconds", 45)),
-		"rules": kept.get("rules", TwentyNine.default_rules())}
+		"rules": kept.get("rules", _default_rules())}
 	seat_wish = wish
 	if was_internet:
 		# the others cannot find a new table by name over the internet: the owner gets a new lobby with a new code to share

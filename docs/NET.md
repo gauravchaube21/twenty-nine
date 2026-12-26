@@ -24,7 +24,7 @@ TCP frames are a four-byte little-endian payload length and one UTF-8 JSON objec
 | Match recovery before the game handshake | `session_query(session, authority?)` → `session_status(authority)` from a host or `session_hint(authority)` from a guest |
 | TCP discovery before the game handshake | `who` → `lobby(name, people, open_seats, port)` |
 
-Protocol version is 3. Authority metadata contains the session, epoch, accepted action count, host seat and listener endpoint. Actions use the engine's dictionaries and the latest revision. Opponents' deal packets carry seat, round and count. The receiving seat's own packet also contains its cards. State carries that seat's view and legal actions.
+Protocol version is 4 (1.4: the rules may carry `single_points`, 3 or 6). Authority metadata contains the session, epoch, accepted action count, host seat and listener endpoint. Actions use the engine's dictionaries and the latest revision. Opponents' deal packets carry seat, round and count. The receiving seat's own packet also contains its cards. State carries that seat's view and legal actions.
 
 ## Saving and host change
 

@@ -18,6 +18,7 @@ func _exit_tree() -> void:
 		WorkerThreadPool.wait_for_task_completion(_ai_task)
 # End B3
 
+const SIDE_MARK := ["●", "◆"]
 const REDEAL_REASONS := {
 	"all_pass": "Everyone passed: new deal.",
 	"no_points": "A hand with no point card: new deal.",
@@ -71,6 +72,12 @@ var score := [0, 0]
 var ask_pending := -1
 var awaiting_human := false
 var hand_log: Array = []
+var auction_log: Array = []            # the public turns of the auction, in order: {seat, kind: bid|pass, value, forced, matched}
+var auction_actor := -1                # the seat whose turn it is in the auction (as presented)
+var auction_award := {}                # {seat, value} for the moment the bid is awarded
+var offer_actor := -1                  # the seat that decides the single-hand offer now (as presented)
+var doubler := -1                      # who doubled this hand
+var decision_seq := 0                  # a new number for every decision of the local player
 var _pending_action := {}
 var _continue := false
 var finished := false
@@ -92,7 +99,9 @@ func setup(t: GameTheme, b: Board3D, h: Hud, f: Fx, fb: Fx) -> void:
 	board.background_tapped.connect(_on_bg_tap)
 	board.sfx.connect(func(n): Audio.sfx(n))
 	board.sfx_vol.connect(func(n, db): Audio.sfx(n, db))
-	board.reveal_fx.connect(func(p, s, st): fx_back.reveal(p, s, st, hud_lamp()))
+	board.reveal_fx.connect(func(p, s, st):
+		fx_back.table_top = board.backdrop.to_screen(Vector2(0.5, float(gt.data.get("table_far", 0.45)))).y
+		fx_back.reveal(p, s, st, hud_lamp()))
 	board.burst_fx.connect(func(p, k): fx.burst(p, k))
 	hud.action_chosen.connect(_on_action_chosen)
 	hud.continue_pressed.connect(func(): _continue = true)
@@ -148,6 +157,7 @@ func cycle_speed() -> void:
 func _on_bg_tap() -> void:
 	if not awaiting_human or board.block_active():
 		board.skip_all()
+		fx_back.clear_reveals()      # a decoration of the reveal goes in the same frame
 
 # --- the loop -------------------------------------------------------------------------------------
 
@@ -237,7 +247,12 @@ func human_turn() -> void:
 			others.append(a)
 	board.set_playable(plays, not plays.is_empty())
 	hud.set_turn(local_seat)
-	hud.show_actions(others, {"high": high_bid})
+	board.lock_select = plays.is_empty()      # a decision (bid, trump, double): no card lifts while it is open
+	if plays.is_empty():
+		board.select("")
+	var ctx := prompt_ctx()
+	hud.show_actions(others, ctx)
+	board.hide_stock(_has_type(others, "pass"))      # the decision bar of the auction stands in front of the stock
 	var kind: String = others[0]["type"] if not others.is_empty() else "play"
 	if not plays.is_empty() and not others.is_empty():
 		kind = "play_plus_" + String(others[0]["type"])
@@ -250,17 +265,26 @@ func human_turn() -> void:
 	if autoplay:
 		_auto_human(legal, plays, others)
 	while _pending_action.is_empty() or get_tree().paused: # B3: pause before applying a move.
+		hud.ensure_prompt()      # the bid / trump / double buttons must still be there after a theme switch
 		await get_tree().process_frame
 	awaiting_human = false
 	var act: Dictionary = _pending_action
 	board.set_playable([], false)
 	hud.hide_prompt()
+	board.hide_stock(false)
+	board.lock_select = false
 	var evs: Array = core.act(local_seat, act)
 	if evs.is_empty():
 		hud.show_toast("That move is not allowed.")
 		return
 	board.select("")
 	await process(evs)
+
+static func _has_type(actions: Array, kind: String) -> bool:
+	for a in actions:
+		if a["type"] == kind:
+			return true
+	return false
 
 func _auto_human(legal: Array, plays: Array, others: Array) -> void:
 	await get_tree().create_timer(0.35 if not fast else 0.01).timeout
@@ -422,6 +446,58 @@ func _seq_run(tag: String, seat: int, run: Callable) -> void:
 	board.debug_step_ms = 0.0
 	board.shot_cb = Callable()
 
+## "You double Kingfisher", "Doubles you", "Redoubles Tusker": who doubled whom, seen from this seat.
+## The single hand offer that goes round: who decides now and what is at stake (S, the hand's own stake).
+func _push_offer() -> void:
+	if hud == null:
+		return
+	if offer_actor < 0:
+		hud.set_single_offer({})
+	else:
+		hud.set_single_offer({"actor": offer_actor, "stake": _single_stake()})
+
+func _single_stake() -> int:
+	var v: Variant = core.rules.get("single_points", 6) if core != null else 6
+	return int(v)
+
+## The declaration (design/direction_1_4.md, "Clear one place"): one clock of 920 ms that sets the roles, announces who plays and who
+## sits out, and clears the partner's place. The leader's turn is released by the next event, nothing waits again here.
+func _single_declared(d: int) -> void:
+	var r := (d + 2) % 4
+	solo_seat = d
+	offer_actor = -1
+	awaiting_human = false
+	board.set_playable([], false)
+	board.lock_select = true
+	board.select("")
+	hud.set_peek_visible(false)
+	hud.set_badge("none")
+	hud.set_timer(-1, 0.0)
+	hud.hide_bubbles()
+	Audio.sfx("bid")
+	hud.set_solo(d, r)
+	_update_roles()
+	_push_hand()
+	var you_d := d == local_seat
+	var you_r := r == local_seat
+	var tail1 := " play alone" if you_d else " plays alone"
+	var tail2 := (" sit out" if you_r else " sits out") + " · No trump"
+	hud.sgl.clear_begin([tail1, tail2], [d, r])
+	var hook := func(ms: float): hud.sgl.clear_frame(ms, board.reduced)
+	await _seq_run("single", -1, func(): await board.anim_single_clear(r, bidder, hook))
+	hud.sgl.clear_end()
+	hud.set_sits_clear(true)
+	board.lock_select = false
+	if shots_dir != "" and not shot_kinds.has("single_cleared"):
+		shot_kinds["single_cleared"] = true
+		await _shot("single_cleared")
+
+func _doubling_line(by: int, against: int, first: bool) -> String:
+	var target := hud.who_is(against, "you")
+	if by == local_seat:
+		return "You %s %s" % ["double" if first else "redouble", target]
+	return "%s %s" % ["Doubles" if first else "Redoubles", target]
+
 func _name(seat: int) -> String:
 	return "You" if seat == local_seat else gt.seat_name(seat)
 
@@ -476,9 +552,51 @@ func restore_last(history: Array) -> void:
 	last_info = {"side": rel_side(w), "who": plain, "pts": pt}
 	hud.set_last({"side": rel_side(w), "text": "%s %s" % [plain, pt]})
 
+## The public auction for the ledger and the centre panels: one model for local and online tables.
+func auction_model() -> Dictionary:
+	var holder := -1
+	var high := 0
+	for e: Dictionary in auction_log:
+		if e["kind"] == "bid":
+			holder = int(e["seat"])
+			high = int(e["value"])
+	var rules_now: Dictionary = core.rules if core != null else {}
+	return {"log": auction_log.duplicate(true), "first": (dealer + 1) % 4, "dealer": dealer, "holder": holder, "high": high,
+		"actor": -1 if not auction_award.is_empty() else auction_actor, "local": local_seat, "award": auction_award.duplicate(),
+		"rules": {"forced_dealer": bool(rules_now.get("forced_dealer", false))}}
+
+func _push_auction() -> void:
+	if hud == null:
+		return
+	hud.set_auction(auction_model() if stage == "bidding" else {})
+
+## Rebuilds the auction from the core's record (`auction` in a view): a resume or a reconnect replaces the list, no sound, no replay.
+func restore_auction(list: Array, actor: int) -> void:
+	auction_log = []
+	auction_award = {}
+	var high := 0
+	for e: Dictionary in list:
+		var kind := String(e.get("type", ""))
+		if kind == "bid":
+			var value := int(e.get("value", 0))
+			var forced := bool(e.get("forced", false))
+			auction_log.append({"seat": int(e["seat"]), "kind": "bid", "value": value, "forced": forced, "matched": high > 0 and value == high and not forced})
+			high = value
+		elif kind == "pass":
+			auction_log.append({"seat": int(e["seat"]), "kind": "pass", "value": 0, "forced": false, "matched": false})
+	auction_actor = actor
+	_push_auction()
+
+## What the HUD needs to word the local player's decision: the amount to beat, who holds it and a number that changes with every decision.
+func prompt_ctx() -> Dictionary:
+	decision_seq += 1
+	return {"high": high_bid, "decision_id": decision_seq, "bidder": bidder, "doubler": doubler, "bid": high_bid,
+		"stake": int(core.rules.get("single_points", 6)) if core != null else 6}
+
 func _push_hand() -> void:
 	if hud == null:
 		return
+	_push_auction()
 	match stage:
 		"first":
 			hud.set_hand({"mode": "first", "strip": "First deal"})
@@ -490,12 +608,17 @@ func _push_hand() -> void:
 			var solo_on := solo_seat >= 0
 			var side := rel_side(solo_seat if solo_on else bidder)
 			hud.set_hand({"mode": "hand", "bid_side": side, "target": target, "total": _total(), "taken": points.duplicate(),
-				"tricks": trick_wins.duplicate(), "solo": solo_on, "trick_no": mini(tricks_done + 1, 8)})
+				"tricks": trick_wins.duplicate(), "solo": solo_on, "trick_no": mini(tricks_done + (0 if _hand_decided() else 1), 8)})
 			hud.set_contract({"visible": true, "name": _name(solo_seat if solo_on else bidder), "bid": high_bid, "solo": solo_on,
-				"points": points.duplicate(), "hide_trump": solo_on})
+				"points": points.duplicate(), "hide_trump": solo_on, "mult": mult, "side": rel_side(solo_seat) if solo_on else 0, "stake": _single_stake() if solo_on else 0,
+					"doubler": hud.who_is(doubler, "You") if doubler >= 0 else ""})
 		_:
 			hud.set_hand({"mode": "none"})
 			hud.set_contract({"visible": false})
+
+## True once the core has ended the hand (all eight tricks, or the single hand stopped): the panel keeps the last trick number.
+func _hand_decided() -> bool:
+	return core != null and tricks_done > 0 and String(core.phase) in ["between", "match_over"]
 
 func _update_roles() -> void:
 	for s in range(4):
@@ -553,6 +676,10 @@ func _ev(e: Dictionary) -> void:
 			credited = {}
 			tricks_done = 0
 			trick_idx = 0
+			auction_log = []
+			auction_actor = -1
+			auction_award = {}
+			doubler = -1
 			_recount()
 			trick = []
 			last_trick = []
@@ -566,30 +693,50 @@ func _ev(e: Dictionary) -> void:
 			hud.set_badge("none")
 			hud.hide_banner()
 			hud.hide_bubbles()
+			offer_actor = -1
+			_push_offer()
+			hud.set_solo(-1, -1)
 			_update_roles()
 			_push_hand()
 			await board.dissolve_old()
 			board.new_stock()
 		"turn":
 			hud.set_turn(e["seat"])
+			if stage == "bidding":
+				auction_actor = int(e["seat"])
+				_push_auction()
+			# the turn event ends its batch, so the phase of the core (or of the table's snapshot) is the phase of this turn
+			if core != null and String(core.phase) == "single":
+				offer_actor = int(e["seat"])
+				_push_offer()
+			elif offer_actor != -1:
+				offer_actor = -1
+				_push_offer()
 		"bid":
 			var s: int = e["seat"]
-			high_bid = e["value"]
+			var value := int(e["value"])
+			var forced := bool(e.get("forced", false))
+			auction_log.append({"seat": s, "kind": "bid", "value": value, "forced": forced, "matched": high_bid > 0 and value == high_bid and not forced})
+			high_bid = value
+			_push_auction()
 			Audio.sfx("bid")
-			hud.bubble(s, "Bid %d" % e["value"])
 			await board.wait(0.45)
 		"pass":
+			auction_log.append({"seat": int(e["seat"]), "kind": "pass", "value": 0, "forced": false, "matched": false})
+			_push_auction()
 			Audio.sfx("pass")
-			hud.bubble(e["seat"], "Pass")
 			await board.wait(0.4)
 		"bid_won":
 			bidder = e["seat"]
 			high_bid = e["value"]
 			target = e["value"]
+			auction_award = {"seat": bidder, "value": high_bid}      # the winner stays on the table for the existing 300 ms
+			_push_auction()
+			await board.wait(0.3)
+			auction_award = {}
 			stage = "hand"
 			_update_roles()
 			_push_hand()
-			await board.wait(0.3)
 			await _shot("bid_won")
 		"trump_set":
 			var s4: int = e["seat"]
@@ -602,22 +749,18 @@ func _ev(e: Dictionary) -> void:
 			_push_hand()
 			await _shot("sealed")
 		"double":
-			hud.bubble(e["seat"], "Double!")
+			doubler = int(e["seat"])
+			hud.bubble(doubler, _doubling_line(doubler, bidder, true))
 			mult = 2
+			_push_hand()
 			await board.wait(0.6)
 		"redouble":
-			hud.bubble(e["seat"], "Redouble!")
+			hud.bubble(int(e["seat"]), _doubling_line(int(e["seat"]), doubler, false))
 			mult = 4
+			_push_hand()
 			await board.wait(0.6)
 		"single":
-			solo_seat = e["seat"]
-			hud.bubble(e["seat"], "Playing alone")
-			hud.set_peek_visible(false)
-			hud.set_badge("none")
-			_update_roles()
-			_push_hand()
-			await board.anim_unseal(e["seat"])
-			await board.wait(0.3)
+			await _single_declared(int(e["seat"]))
 		"ask":
 			ask_pending = e["seat"]
 			Audio.sfx("ask")
@@ -744,14 +887,21 @@ func _hand_end(e: Dictionary) -> void:
 	Audio.sfx("win_hand" if (made == ours) else "lose_hand")
 	var pts: Array = e["points"]
 	var sub := "Target %d  ·  You took %d, they took %d" % [e["target"], pts[local_side], pts[1 - local_side]]
-	if solo_seat >= 0:
-		sub = "Playing alone: all eight tricks needed  ·  You took %d, they took %d" % [pts[local_side], pts[1 - local_side]]
 	var d: int = e["delta"]
-	sub += "\n%s %s %d game point%s" % ["Your side" if ours else "Their side", "wins" if d > 0 else "loses", absi(d), "" if absi(d) == 1 else "s"]
+	var sizes := []
+	if solo_seat >= 0:
+		# a single hand: the result is counted in tricks and in game points of the declarer's side, nothing else
+		var dside := rel_side(solo_seat)
+		var who := "You" if solo_seat == local_seat else PlayerNames.fit(solo_seat, gt, gt.body_font, 38, 330.0)
+		title = "All eight!" if made else "Single hand stopped"
+		sub = "%s %s won %d of 8 tricks\n%s %s%d game points" % [SIDE_MARK[dside], who, trick_wins[dside], "US" if dside == 0 else "THEM", "+" if d > 0 else "−", absi(d)]
+		sizes = [48, 38, 34]
+	else:
+		sub += "\n%s %s %d game point%s" % ["Your side" if ours else "Their side", "wins" if d > 0 else "loses", absi(d), "" if absi(d) == 1 else "s"]
 	await board.wait(0.6)
 	_continue = false # B3: accept input as soon as the result button appears.
 	hud.set_score(score, animate_score)      # the match strip changes on hand_end only
-	hud.show_banner(title, sub, "Match result" if core.phase == "match_over" and checkpoint.is_valid() else "Next hand", true)
+	hud.show_banner(title, sub, "Match result" if core.phase == "match_over" and checkpoint.is_valid() else "Next hand", true, "", true, sizes)
 	await board.wait(1.0)
 	await _shot("hand_end")
 	await _wait_continue()
@@ -763,6 +913,7 @@ func _wait_continue() -> void:
 		await board.wait(0.5)
 	else:
 		while not _continue or get_tree().paused: # B3
+			hud.ensure_banner()      # whatever happened to the HUD meanwhile (a theme switch), the result keeps its button
 			await get_tree().process_frame
 
 func _match_button() -> String:
@@ -777,4 +928,5 @@ func _match_end(e: Dictionary) -> void:
 	finished = true
 	if not autoplay:
 		while not _continue or get_tree().paused: # B3
+			hud.ensure_banner()
 			await get_tree().process_frame

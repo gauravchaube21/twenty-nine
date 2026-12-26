@@ -7,6 +7,7 @@ const DURATIONS := [1.35, 1.0, 0.6]
 const DEFAULTS := {
 	"music": 0.6, "effects": 1.0, "speed": 1, "large_indices": false,
 	"left_buttons": false, "reduced_motion": false, "theme": "", "level": 1, "names": {}, "player_name": "", "table_key": "",
+	"rules": {},       # the house rules of the last game started from New game (shell.gd remembered_rules)
 }
 
 var values: Dictionary = DEFAULTS.duplicate()

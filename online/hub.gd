@@ -749,8 +749,8 @@ func _build_lobby(body: VBoxContainer) -> void:
 		plus.accessibility_name = "Longer turn time"
 		time_row.add_child(plus)
 	var on := 0
-	for k: String in lobby.rules:
-		on += int(bool(lobby.rules[k]))
+	for k: String in shell.HOUSE_RULES:
+		on += int(bool(lobby.rules.get(k, false)))
 	var rules_btn: Button = shell.add_button(right, "House rules  ·  %d on" % on, func(): _go("rules"))
 	rules_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	var humans := play.humans()
@@ -818,23 +818,9 @@ func _build_rules(body: VBoxContainer) -> void:
 	grid.add_theme_constant_override("v_separation", 12)
 	body.add_child(grid)
 	for key: String in shell.HOUSE_RULES:
-		var rule: Array = shell.HOUSE_RULES[key]
-		var contents := style.column(2)
-		var hint := style.label(rule[1], 34)
-		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		var rules_now: Dictionary = lobby.rules
-		var action: Button = style.button("%s  ·  %s" % [rule[0], "On" if rules_now[key] else "Off"], Callable())
-		action.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		action.disabled = not owner_view
-		action.pressed.connect(func():
-			var copy: Dictionary = rules_now.duplicate()
-			copy[key] = not copy[key]
-			_set_options(int(lobby.bot), int(lobby.seconds), copy))
-		contents.add_child(action)
-		contents.add_child(hint)
-		var cell: PanelContainer = style.block(contents)
-		cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		grid.add_child(cell)
+		var getter := func() -> Dictionary: return play.guest.lobby.rules if play.guest != null and not play.guest.lobby.is_empty() else {}
+		var setter := func(changed: Dictionary): _set_options(int(lobby.bot), int(lobby.seconds), changed)
+		grid.add_child(shell.rule_cell(key, getter, setter, owner_view))
 	if not owner_view:
 		body.add_child(style.label("Only the owner of the table can change the rules.", 34))
 

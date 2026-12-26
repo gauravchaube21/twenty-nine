@@ -30,6 +30,18 @@ func _ready() -> void:
 			var tour: Node = (load("res://tools/tour.gd") as GDScript).new()
 			add_child(tour)
 			tour.run(shell, _arg("--tour"))
+		if _arg("--switch-test", "") != "":      # debug (WP L3): theme switching in the middle of a game, tools/switch_test.gd
+			var probe: Node = (load("res://tools/switch_test.gd") as GDScript).new()
+			add_child(probe)
+			probe.run(shell, _arg("--switch-test"))
+		if _arg("--l4-check", "") != "":      # debug (WP L4): crafted auction and single-hand states, tools/l4_check.gd
+			var l4: Node = (load("res://tools/l4_check.gd") as GDScript).new()
+			add_child(l4)
+			l4.run(shell, _arg("--l4-check"))
+		if _arg("--part1-check", "") != "":      # debug (WP L3): Exit button, back question, remembered house rules, tools/part1_check.gd
+			var check: Node = (load("res://tools/part1_check.gd") as GDScript).new()
+			add_child(check)
+			check.run(shell, _arg("--part1-check"))
 		return
 	var themes := Screens.theme_folders()
 	if themes.is_empty():
@@ -172,7 +184,7 @@ func _show_chooser() -> void:
 	await ctl._shot("chooser")
 	hud.theme_box.visible = false
 
-var _cycle_ids := ["marble", "limonaia", "nightmail", "kite", "veranda"]
+var _cycle_ids := ["marble", "pearl", "limonaia", "nightmail", "kite", "veranda"]
 
 ## Debug: switch to the next theme every N seconds, to prove that switching works at any moment.
 func _cycle_themes(every: float) -> void:

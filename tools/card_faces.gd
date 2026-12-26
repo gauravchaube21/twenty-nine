@@ -180,6 +180,8 @@ func _draw() -> void:
 				draw_dashed_line(Vector2(40, 140), Vector2(100, 60), gold, 2.0, 5.0)
 			"wreath":
 				_wreath(Vector2(100, 146), gold)
+			"shells":
+				_shells(Vector2(100, 146), gold, paper)
 			_:
 				draw_arc(Vector2(100, 146), 66, 0, TAU, 96, gold, 3.0, true)
 				var ring := 58.0
@@ -224,6 +226,23 @@ func _wreath(centre: Vector2, col: Color) -> void:
 			pts.append(xf * p)
 		draw_colored_polygon(pts, col)
 
+## Eight pierced shell fans, 45 degrees apart (design/mock.html): an outer fan with a smaller one cut out of it.
+func _shells(centre: Vector2, col: Color, hole: Color) -> void:
+	var outer := _quad(Vector2(-16, -57), Vector2(0, -88), Vector2(16, -57))
+	outer.append(Vector2(0, -49))
+	var inner := _quad(Vector2(-9, -59), Vector2(0, -74), Vector2(9, -59))
+	inner.append(Vector2(0, -54))
+	for i in range(8):
+		var xf := Transform2D(TAU * i / 8.0, centre)
+		var a := PackedVector2Array()
+		var b := PackedVector2Array()
+		for p in outer:
+			a.append(xf * p)
+		for p in inner:
+			b.append(xf * p)
+		draw_colored_polygon(a, col)
+		draw_colored_polygon(b, hole)
+
 func _high_mark(r: String) -> void:
 	if r != "J" and r != "9":
 		return
@@ -238,6 +257,12 @@ func _high_mark(r: String) -> void:
 		var pts := _quad(Vector2(11, 97 + dy), Vector2(12, 84 + dy), Vector2(31, 85 + dy))
 		pts.append_array(_quad(Vector2(31, 85 + dy), Vector2(30, 98 + dy), Vector2(11, 97 + dy)).slice(1))
 		draw_colored_polygon(pts, gold)
+	elif mk == "shell":
+		# one solid shell fan under the index of the J and the 9, below the corner pip (lowered with the larger indices)
+		var d := 8.0 + mark_dy
+		var fan := _quad(Vector2(10, 77 + d), Vector2(22, 68 + d), Vector2(34, 77 + d))
+		fan.append(Vector2(22, 90 + d))
+		draw_colored_polygon(fan, gold)
 
 func _draw_gilt(r: String) -> void:
 	var gold: Color = gtheme.col("gold")

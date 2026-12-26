@@ -67,7 +67,7 @@ presets.append(dict(name="Android", platform="Android", runnable="true", export_
     "custom_template/debug": '""', "custom_template/release": '""',
     "gradle_build/use_gradle_build": "false",
     "architectures/armeabi-v7a": "false", "architectures/arm64-v8a": "true", "architectures/x86": "false", "architectures/x86_64": "false",
-    "version/code": "5", "version/name": '"1.3.1"',
+    "version/code": "6", "version/name": '"1.4.0"',
     "package/unique_name": '"me.serverscape.twentynine"', "package/name": '"Twenty-Nine"',
     "package/signed": "true", "package/app_category": "2", "package/retain_data_on_uninstall": "false",
     "package/exclude_from_recents": "false",
@@ -86,6 +86,17 @@ presets.append(dict(name="Android", platform="Android", runnable="true", export_
     "permissions/access_wifi_state": "true",
     "permissions/change_wifi_multicast_state": "true",
 }))
+# 2b: Linux desktop build for the checks that need an exported (not editor) game: the debug drivers in tools/*.gd are part of it, so it is never shipped
+LINUX_EXCLUDE = [x for x in COMMON_EXCLUDE if x != "tools/*"] + ["relay/*", "tools/*.cjs"]
+presets.append(dict(name="Linux test", platform="Linux", runnable="false", export_filter="all_resources", files=[],
+                    include=FACES, exclude=pat(LINUX_EXCLUDE), path="build/linux-test/twentynine.x86_64", options={
+    "custom_template/debug": '""', "custom_template/release": '""',
+    "binary_format/embed_pck": "false", "binary_format/architecture": '"x86_64"',
+    "texture_format/s3tc_bptc": "true", "texture_format/etc2_astc": "false",
+}))
+# 2c: the browser build with the debug drivers (tools/*.gd) for the checks in a real browser; packs/ come from the normal build (never shipped)
+presets.append(dict(name="Web test", platform="Web", runnable="false", export_filter="all_resources", files=[],
+                    include=FACES, exclude=pat([x for x in excl if x != "tools/*"] + ["tools/*.cjs"]), path="build/web-test/index.html", options=web_options()))
 # packs
 for t in other:
     presets.append(dict(name="Pack " + t, platform="Web", runnable="false", export_filter="resources", files=files_of(t),

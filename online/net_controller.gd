@@ -25,6 +25,9 @@ func setup(t: GameTheme, b: Board3D, h: Hud, f: Fx, fb: Fx) -> void:
 
 func run_net(adapter) -> void:
 	net = adapter
+	var cmd := OS.get_cmdline_user_args()
+	if cmd.has("--net-want") and cmd.size() > cmd.find("--net-want") + 1:
+		want = cmd[cmd.find("--net-want") + 1]      # debug: steer the scripted player (see GameController._wanted)
 	core = adapter
 	level = 1
 	net.peers_changed.connect(_peers_changed)
@@ -99,7 +102,11 @@ func human_turn() -> void:
 			others.append(a)
 	board.set_playable(plays, not plays.is_empty())
 	hud.set_turn(local_seat)
-	hud.show_actions(others, {"high": high_bid})
+	board.lock_select = plays.is_empty()
+	if plays.is_empty():
+		board.select("")
+	hud.show_actions(others, prompt_ctx())
+	board.hide_stock(_has_type(others, "pass"))
 	var kind: String = others[0]["type"] if not others.is_empty() else "play"
 	if not plays.is_empty() and not others.is_empty():
 		kind = "play_plus_" + String(others[0]["type"])
@@ -115,6 +122,8 @@ func human_turn() -> void:
 	awaiting_human = false
 	board.set_playable([], false)
 	hud.hide_prompt()
+	board.hide_stock(false)
+	board.lock_select = false
 	if _pending_action.is_empty():
 		return                      # the clock ran out and a bot moved for us, or the table changed: the queue shows it
 	var act: Dictionary = _pending_action
@@ -207,11 +216,13 @@ func restore_from_view(v: Dictionary) -> void:
 	var phase_: String = String(v.phase)
 	stage = "bidding" if phase_ == "auction" else ("hand" if bidder >= 0 and phase_ != "between" else "none")
 	lead_seat = int(v.turn) if phase_ == "play" and trick.is_empty() else -1
+	restore_auction(v.get("auction", []) if phase_ == "auction" else [], int(v.turn) if phase_ == "auction" else -1)
 	# the table
 	board.new_stock()
 	board.hands = [[], [], [], []]
 	var sizes: Array = v.hand_sizes
 	var dealt := 0
+	var sitting := (solo_seat + 2) % 4 if solo_seat >= 0 else -1      # a single hand: the partner's place is empty, its cards only counted
 	for s in range(4):
 		var ids: Array = []
 		if s == local_seat:
@@ -220,8 +231,11 @@ func restore_from_view(v: Dictionary) -> void:
 			for i in range(int(sizes[s])):
 				ids.append("hid_%d" % (s * 10 + i))
 		for id in ids:
-			_take(String(id), s)
-			board.hands[s].append(String(id))
+			var taken := _take(String(id), s)
+			if s == sitting:
+				taken.visible = false
+			else:
+				board.hands[s].append(String(id))
 		dealt += int(sizes[s])
 	var sealed_now: bool = phase_ in ["double", "redouble", "single", "play"] and solo_seat < 0 and not trump_known
 	var seal: Card3D = null
@@ -258,6 +272,10 @@ func restore_from_view(v: Dictionary) -> void:
 		hud.set_badge("none")
 	hud.hide_banner()
 	hud.hide_bubbles()
+	offer_actor = int(v.turn) if phase_ == "single" else -1
+	_push_offer()
+	hud.set_solo(solo_seat, sitting)
+	hud.set_sits_clear(true)
 	_update_roles()
 	_push_hand()
 	hud.set_score(score, false)

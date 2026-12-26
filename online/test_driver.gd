@@ -82,8 +82,13 @@ func _run() -> void:
 		await get_tree().process_frame
 		hub.play.seat_wish = int(_arg("--net-seat", "-1"))
 		var internet := "--net-internet" in args       # over the relay (--relay ws://127.0.0.1:PORT in debug runs)
-		var err: String = hub.play.open_internet(int(_arg("--net-bot", "1")), int(_arg("--net-secs", "45"))) if internet \
-			else hub.play.open_table(int(_arg("--net-bot", "1")), int(_arg("--net-secs", "45")))
+		var rules := {}
+		if _arg("--net-single", "") != "":                 # the single hand on, for 3 or 6 game points
+			rules = TwentyNine.default_rules()
+			rules["single_hand"] = true
+			rules["single_points"] = int(_arg("--net-single"))
+		var err: String = hub.play.open_internet(int(_arg("--net-bot", "1")), int(_arg("--net-secs", "45")), rules) if internet \
+			else hub.play.open_table(int(_arg("--net-bot", "1")), int(_arg("--net-secs", "45")), rules)
 		_log("open_%s -> '%s'" % ["internet" if internet else "table", err])
 		hub._go("lobby")
 		while hub.play.code == "":                      # the internet table's key is made on a worker thread
