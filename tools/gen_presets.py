@@ -67,7 +67,7 @@ presets.append(dict(name="Android", platform="Android", runnable="true", export_
     "custom_template/debug": '""', "custom_template/release": '""',
     "gradle_build/use_gradle_build": "false",
     "architectures/armeabi-v7a": "false", "architectures/arm64-v8a": "true", "architectures/x86": "false", "architectures/x86_64": "false",
-    "version/code": "6", "version/name": '"1.4.0"',
+    "version/code": "7", "version/name": '"1.4.1"',
     "package/unique_name": '"me.serverscape.twentynine"', "package/name": '"Twenty-Nine"',
     "package/signed": "true", "package/app_category": "2", "package/retain_data_on_uninstall": "false",
     "package/exclude_from_recents": "false",

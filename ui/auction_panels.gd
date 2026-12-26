@@ -539,6 +539,7 @@ func _build_history() -> void:
 	sc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	sc.mouse_filter = Control.MOUSE_FILTER_STOP
 	hist.add_child(sc)
+	preload("res://ui/screens/touch_scroll.gd").enable(sc)
 	hist_scroll_box = sc
 	var list := VBoxContainer.new()
 	list.add_theme_constant_override("separation", 0)

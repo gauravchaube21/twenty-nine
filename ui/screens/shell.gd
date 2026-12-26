@@ -1,5 +1,6 @@
 extends CanvasLayer
 
+const TouchScroll = preload("res://ui/screens/touch_scroll.gd")
 const Storage = preload("res://app/save.gd")
 const Settings = preload("res://app/settings.gd")
 const Stats = preload("res://app/stats.gd")
@@ -358,6 +359,7 @@ func draw_screen() -> void:
 		scroll.follow_focus = true
 		scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		frame.add_child(scroll)
+		TouchScroll.enable(scroll)
 		var body := style.column(16)
 		body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		scroll.add_child(body)
@@ -667,10 +669,10 @@ func build_settings(body: VBoxContainer) -> void:
 	add_volume(grid, "Music volume", "music")
 	add_volume(grid, "Effects volume", "effects")
 	# a full-width row of 120 below the sound controls
-	var names_row := style.button("Player names", open_names)
+	var names_row := style.button("Change player names", open_names)
 	names_row.custom_minimum_size.y = 120
 	names_row.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	names_row.accessibility_name = "Player names"
+	names_row.accessibility_name = "Change player names"
 	body.add_child(names_row)
 	if first_focus == null:
 		first_focus = names_row

@@ -47,7 +47,7 @@ Sources: knightscave.com/how-to-play-29 (the owner's reference, wins on conflict
 
 Seventh card: the bidder's 7th dealt card sets trump. It stays out of their playable hand until trump is revealed.
 
-When single hand is enabled, players may declare after all eight cards are dealt. The declarer leads against the two opponents while their partner sits out. A sweep of all eight tricks earns the stake. As soon as either defender wins a trick, the hand ends and the declarer's side loses the stake. The usual match thresholds apply.
+When single hand is enabled, players may declare after all eight cards are dealt. The declarer leads against the two opponents while their partner sits out. A sweep of all eight tricks earns the stake. As soon as either defender wins a trick, the hand ends and the declarer's side loses the stake. The usual match thresholds apply. A hand with all four jacks is still dealt again, also when single hand is on (owner, 2026-12-26).
 
 ## AI fairness
 An AI sees only its own cards, the public play and, for the bidder, its own trump. It never reads hidden hands.
